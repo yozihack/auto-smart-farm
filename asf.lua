@@ -1,7 +1,7 @@
 -- asf.lua
 -- Auto Smart Farm — вкладка в стиле Jungle Bot
 
-local VERSION = "1.9.0"
+local VERSION = "1.9.1.0"
 
 local localization = qLocalization.new({
     en = {
@@ -68,8 +68,14 @@ local localization = qLocalization.new({
         asf_defend_lanes_tip = "Defend lanes when needed",
         asf_free_lane = "Free lane at start",
         asf_free_lane_tip = "Go to free lane at start",
-        asf_last_hit = "Last hit & deny",
-        asf_last_hit_tip = "Attack lane creeps only for last hits and denies",
+        asf_lane_mode = "Lane mode",
+        asf_lane_mode_tip = "Last hit: attack lane creeps only for last hits and denies.\nPush lane: also attack creeps to push the wave",
+        asf_lane_last_hit = "Last hit & deny",
+        asf_lane_push = "Push lane (hit creeps)",
+        asf_orb = "Auto Orb for last hits",
+        asf_orb_tip = "Use attack-modifier abilities (Frost Arrows, Poison Attack, Burning Spear, etc.) to secure last hits and harass.\nAllowed abilities are chosen in the farm ability list.",
+        asf_harass = "Harass enemy heroes",
+        asf_harass_tip = "Attack the enemy hero in lane when no last hit is available and it is safe",
         asf_hit_and_run = "Hit and run",
         asf_hit_and_run_tip = "Step back after each attack to avoid creep damage",
         asf_danger_hp = "Immediate retreat HP",
@@ -161,8 +167,14 @@ local localization = qLocalization.new({
         asf_defend_lanes_tip = "Защищать линии при необходимости",
         asf_free_lane = "Free Lane at Start",
         asf_free_lane_tip = "Идти на свободную линию в начале",
-        asf_last_hit = "Добивание (last hit / deny)",
-        asf_last_hit_tip = "Атаковать крипов на линии только для добивания и деная",
+        asf_lane_mode = "Режим линии",
+        asf_lane_mode_tip = "Last hit: атаковать крипов на линии только для добивания и деная.\nPush lane: бить крипов, чтобы пушить волну",
+        asf_lane_last_hit = "Добивание (last hit / deny)",
+        asf_lane_push = "Пушить линию (бить крипов)",
+        asf_orb = "Auto Orb для добивания",
+        asf_orb_tip = "Использовать способности-модификаторы атаки (Frost Arrows, Poison Attack, Burning Spear и т.п.) для добивания и хараса.\nРазрешённые способности выбираются в списке способностей для фарма.",
+        asf_harass = "Харасить вражеских героев",
+        asf_harass_tip = "Атаковать вражеского героя на линии, когда нет добивания и это безопасно",
         asf_hit_and_run = "Ударил — отступил (hit and run)",
         asf_hit_and_run_tip = "Отходить после каждой атаки, чтобы не получать урон от крипов",
         asf_danger_hp = "HP для немедленного отступления",
@@ -257,8 +269,12 @@ do
     ui.lane_interval = g_lanes:Slider("asf_lane_interval", 1, 10, 3, "%d")
     ui.safe = g_lanes:Switch("asf_safe", true)
     ui.territory_map = g_lanes:Switch("asf_map", true)
-    ui.last_hit = g_lanes:Switch("asf_last_hit", true)
-    ui.last_hit:ToolTip("asf_last_hit_tip")
+    ui.lane_mode = g_lanes:Combo("asf_lane_mode", { "asf_lane_last_hit", "asf_lane_push" }, 0)
+    ui.lane_mode:ToolTip("asf_lane_mode_tip")
+    ui.orb = g_lanes:Switch("asf_orb", true)
+    ui.orb:ToolTip("asf_orb_tip")
+    ui.harass = g_lanes:Switch("asf_harass", true)
+    ui.harass:ToolTip("asf_harass_tip")
     ui.hit_and_run = g_lanes:Switch("asf_hit_and_run", true)
     ui.hit_and_run:ToolTip("asf_hit_and_run_tip")
     ui.danger_hp = g_lanes:Slider("asf_danger_hp", 10, 90, 55, "%d%%")
@@ -586,19 +602,24 @@ end
 
 local function upd_parse_ver(value)
     local text = tostring(value or "")
-    local a, b, c = text:match("^%s*v?(%d+)%.(%d+)%.(%d+)%s*$")
+    local a, b, c, d = text:match("^%s*v?(%d+)%.(%d+)%.(%d+)%.(%d+)%s*$")
+    if not a then
+        a, b, c = text:match("^%s*v?(%d+)%.(%d+)%.(%d+)%s*$")
+        d = a and "0" or nil
+    end
     if not a then
         a, b = text:match("^%s*v?(%d+)%.(%d+)%s*$")
-        c = a and "0" or nil
+        c, d = a and "0" or nil, a and "0" or nil
     end
-    if not a or not b or not c then return nil end
-    return { tonumber(a), tonumber(b), tonumber(c) }
+    if not a or not b or not c or not d then return nil end
+    return { tonumber(a), tonumber(b), tonumber(c), tonumber(d) }
 end
 
 local function upd_ver_cmp(va, vb)
     if not va or not vb then return nil end
-    for i = 1, 3 do
-        if va[i] ~= vb[i] then return va[i] < vb[i] and -1 or 1 end
+    for i = 1, 4 do
+        local x, y = va[i] or 0, vb[i] or 0
+        if x ~= y then return x < y and -1 or 1 end
     end
     return 0
 end
@@ -951,7 +972,9 @@ function upd_check(manual)
             local body = code == 200 and type(res and res.response) == "string" and res.response or nil
             if body then
                 if body:sub(1, 3) == "\239\187\191" then body = body:sub(4) end
-                local version = body:match("^%s*v?(%d+%.%d+%.%d+)%s*$") or body:match("^%s*v?(%d+%.%d+)%s*$")
+                local version = body:match("^%s*v?(%d+%.%d+%.%d+%.%d+)%s*$")
+                    or body:match("^%s*v?(%d+%.%d+%.%d+)%s*$")
+                    or body:match("^%s*v?(%d+%.%d+)%s*$")
                 local parsed = version and upd_parse_ver(version)
                 if parsed and (not best or upd_ver_cmp(parsed, upd_parse_ver(best)) > 0) then best = version end
             end
@@ -1220,6 +1243,14 @@ local items = {
 --  Выбор способностей для фарма
 -- ============================================================
 
+-- Attack-modifier ("orb") abilities that can secure last hits and harass.
+local orb_names = {
+    drow_ranger_frost_arrows = true, viper_poison_attack = true, huskar_burning_spear = true,
+    silencer_glaives_of_wisdom = true, obsidian_destroyer_arcane_orb = true,
+    clinkz_searing_arrows = true, enchantress_impetus = true, jakiro_liquid_fire = true,
+    jakiro_liquid_ice = true,
+}
+
 local ABILITY_PICK_CONFIG = "AutoSmartFarm"
 local ABILITY_PICK_PREFIX = "abilities_"
 local ability_picker = {
@@ -1248,7 +1279,7 @@ local function ability_pick_choosable(spell, name)
         local ok, attributes = pcall(Ability.IsAttributes, spell)
         if ok and attributes then return false end
     end
-    if abilities[name] then return true end
+    if abilities[name] or orb_names[name] then return true end
     local behavior = Enum and Enum.AbilityBehavior
     if not (behavior and Ability.GetBehavior) then return false end
     local flags = get_number(Ability.GetBehavior, 0, spell)
@@ -1260,6 +1291,7 @@ local function ability_pick_choosable(spell, name)
     return ability_pick_flag(flags, behavior.DOTA_ABILITY_BEHAVIOR_POINT)
         or ability_pick_flag(flags, behavior.DOTA_ABILITY_BEHAVIOR_UNIT_TARGET)
         or ability_pick_flag(flags, behavior.DOTA_ABILITY_BEHAVIOR_NO_TARGET)
+        or ability_pick_flag(flags, behavior.DOTA_ABILITY_BEHAVIOR_AUTOCAST)
 end
 
 local function ability_pick_load(key)
@@ -1971,6 +2003,112 @@ local function retreat_point(hero, origin, threats, distance_to_move)
     return best
 end
 
+-- ============================================================
+--  Auto Orb: attack-modifier abilities for last hits and harass
+-- ============================================================
+local orb_bonus_keys = {
+    drow_ranger_frost_arrows = { "frost_arrows_bonus_damage", "bonus_damage", "damage" },
+    clinkz_searing_arrows = { "damage_bonus", "bonus_damage", "damage" },
+    obsidian_destroyer_arcane_orb = { "damage", "bonus_damage" },
+    silencer_glaives_of_wisdom = { "bonus_damage", "damage" },
+    enchantress_impetus = { "bonus_damage", "damage" },
+    huskar_burning_spear = { "damage", "health_damage" },
+    viper_poison_attack = { "damage", "bonus_damage" },
+    jakiro_liquid_fire = { "damage", "bonus_damage" },
+    jakiro_liquid_ice = { "damage", "bonus_damage" },
+}
+
+local function orb_special(spell, key)
+    if not (spell and Ability and Ability.GetLevelSpecialValueFor) then return 0 end
+    local ok, value = pcall(Ability.GetLevelSpecialValueFor, spell, key)
+    if not ok then ok, value = pcall(Ability.GetLevelSpecialValueFor, spell, key, 0) end
+    if ok and type(value) == "number" and value > 0 then return value end
+    return 0
+end
+
+local function orb_bonus_damage(hero, spell, name)
+    local bonus = 0
+    for _, key in ipairs(orb_bonus_keys[name] or {}) do
+        local value = orb_special(spell, key)
+        if value > 0 then bonus = value; break end
+    end
+    if name == "obsidian_destroyer_arcane_orb" and NPC.GetMana then
+        local pct = orb_special(spell, "mana_pool_damage_pct")
+        if pct > 0 then
+            local mana_bonus = NPC.GetMana(hero) * pct / 100
+            if mana_bonus > bonus then bonus = mana_bonus end
+        end
+    end
+    return bonus
+end
+
+local function orb_ability_kind(spell, name)
+    if orb_names[name] then return true end
+    local behavior = Enum and Enum.AbilityBehavior
+    if not (behavior and Ability and Ability.GetBehavior) then return false end
+    local flags = get_number(Ability.GetBehavior, 0, spell)
+    if not ability_pick_flag(flags, behavior.DOTA_ABILITY_BEHAVIOR_AUTOCAST) then return false end
+    if ability_pick_flag(flags, behavior.DOTA_ABILITY_BEHAVIOR_PASSIVE)
+        or ability_pick_flag(flags, behavior.DOTA_ABILITY_BEHAVIOR_TOGGLE) then return false end
+    return true
+end
+
+local function find_lane_orb(hero)
+    if not (ui.orb and ui.orb:Get() and NPC and NPC.GetAbilityByIndex and Ability
+        and Ability.GetName and Ability.CastTarget) then return nil end
+    if (NPC.IsSilenced and NPC.IsSilenced(hero)) or (NPC.IsStunned and NPC.IsStunned(hero)) then return nil end
+    local mana = NPC.GetMana and NPC.GetMana(hero) or 0
+    for slot = 0, 5 do
+        local ok, spell = pcall(NPC.GetAbilityByIndex, hero, slot)
+        if ok and spell and get_number(Ability.GetLevel, 0, spell) > 0
+            and not (Ability.IsHidden and Ability.IsHidden(spell))
+            and not (Ability.IsActivated and Ability.IsActivated(spell) == false)
+            and Ability.IsCastable(spell, mana) then
+            local name = Ability.GetName and Ability.GetName(spell) or ""
+            if orb_ability_kind(spell, name) and ability_enabled(name) and ready(hero, spell, mana) then
+                local cast_range = get_number(Ability.GetCastRange, 0, spell)
+                if cast_range <= 0 then cast_range = hero_attack_range(hero) end
+                return {
+                    spell = spell, name = name, range = cast_range,
+                    bonus = orb_bonus_damage(hero, spell, name),
+                }
+            end
+        end
+    end
+    return nil
+end
+
+local function cast_orb_attack(orb, target)
+    if not (orb and orb.spell and target and Ability and Ability.CastTarget) then return false end
+    local ok, result = pcall(Ability.CastTarget, orb.spell, target)
+    return ok and result ~= false
+end
+
+local function enemy_tower_covers(hero, point)
+    if not (Towers and Entity and point) then return false end
+    local team = Entity.GetTeamNum(hero)
+    local list
+    if type(Towers.InRadius) == "function" then
+        local ok, value = pcall(Towers.InRadius, point, 1100, team, Enum.TeamType.TEAM_ENEMY)
+        if ok then list = value end
+    end
+    if not list and type(Towers.GetAll) == "function" then
+        local ok, value = pcall(Towers.GetAll)
+        if ok then list = value end
+    end
+    for _, tower in pairs(list or {}) do
+        if Entity.IsAlive(tower) and Entity.GetTeamNum(tower) ~= team then
+            local tower_pos = Entity.GetAbsOrigin(tower)
+            if tower_pos then
+                local reach = get_number(NPC.GetAttackRange, 700, tower)
+                    + get_number(NPC.GetAttackRangeBonus, 0, tower) + 75
+                if distance(point, tower_pos) <= reach then return true end
+            end
+        end
+    end
+    return false
+end
+
 local function enemy_tower_targeting(hero, origin)
     if not (Towers and NPC) then return false, nil end
     local team = Entity.GetTeamNum(hero)
@@ -2019,6 +2157,73 @@ local function enemy_retreat_point(hero, origin, enemy, enemies, enemy_distance,
     return point
 end
 
+local function lane_harass_enabled(hero, origin, hp_ratio, tower_danger)
+    if not (ui.harass and ui.harass:Get()) then return false end
+    if tower_danger then return false end
+    local danger_hp = ui.danger_hp and ui.danger_hp:Get() / 100 or 0.55
+    return hp_ratio >= math.max(0.55, danger_hp + 0.05)
+end
+
+local function lane_harass_radius(hero)
+    return math.max(900, hero_attack_range(hero) + 300)
+end
+
+local function lane_find_enemy_hero(hero, origin, center, radius)
+    local team = Entity.GetTeamNum(hero)
+    local best, best_dist
+    for _, unit in pairs(NPCs.InRadius(origin, radius, team, Enum.TeamType.TEAM_ENEMY) or {}) do
+        local name = NPC.GetUnitName and NPC.GetUnitName(unit) or ""
+        if (name:find("^npc_dota_hero_") or call_bool(NPC.IsHero, unit)) and unit_attackable(unit) then
+            local pos = Entity.GetAbsOrigin(unit)
+            if pos and allied_point(hero, pos) and distance(origin, pos) <= radius
+                and (not center or distance(center, pos) <= 1200)
+                and not enemy_tower_covers(hero, pos) then
+                local d = distance(origin, pos)
+                if not best_dist or d < best_dist then best, best_dist = unit, d end
+            end
+        end
+    end
+    return best, best_dist
+end
+
+-- Harass the enemy hero in lane instead of idling / mindlessly hitting creeps.
+local function lane_harass_tick(hero, player, origin, center, hp_ratio, tower_danger, now)
+    if not lane_harass_enabled(hero, origin, hp_ratio, tower_danger) then return false end
+    local range = hero_attack_range(hero)
+    local edge = math.max(75, range - math.min(55, range * 0.16))
+    local enemy, enemy_dist = lane_find_enemy_hero(hero, origin, center, lane_harass_radius(hero))
+    if not enemy or not enemy_dist then return false end
+    local enemy_pos = Entity.GetAbsOrigin(enemy)
+    if not enemy_pos then return false end
+    local chase = math.min(900, range + 300)
+    if enemy_dist > chase then return false end
+    if enemy_dist > range + 30 then
+        if now < (match.harass_move_at or 0) then return true end
+        local point = stand_point(origin, enemy_pos, edge)
+        if not point then return false end
+        status("harass-move", "Подхожу к вражескому герою для хараса.")
+        if move(hero, point, "harass-move", now) then match.harass_move_at = now + 0.25 end
+        return true
+    end
+    if now < (match.harass_attack_at or 0) then return true end
+    local orb = find_lane_orb(hero)
+    if orb and enemy_dist <= orb.range + 30 and cast_orb_attack(orb, enemy) then
+        status("harass-orb", "Харасю вражеского героя орб-способностью.")
+        last_order = { kind = "attack", target = enemy, at = now }
+    else
+        status("harass", "Харасю вражеского героя.")
+        attack(hero, player, enemy, now, true)
+    end
+    match.harass_attack_at = now + hero_attack_period(hero)
+    if ui.hit_and_run and ui.hit_and_run:Get() then
+        local windup = unit_attack_windup(hero)
+        local turn = math.max(0, get_number(NPC.GetTimeToFace, 0, hero, enemy))
+        local ready_at = now + windup + turn + outgoing_latency() + 0.08
+        match.hit_run = { target = enemy, ready_at = ready_at, until_time = ready_at + 0.7 }
+    end
+    return true
+end
+
 local function lane_tick(hero, player, origin, current, level, now)
     local team = Entity.GetTeamNum(hero)
     local range = hero_attack_range(hero)
@@ -2026,6 +2231,8 @@ local function lane_tick(hero, player, origin, current, level, now)
     local speed = math.max(100, get_number(NPC.GetMoveSpeed, 300, hero))
     local windup = unit_attack_windup(hero)
     local latency = outgoing_latency()
+    local lane_mode = ui.lane_mode and ui.lane_mode:Get() or 0
+    local push = lane_mode == 1
     if current.anchor and Entity.IsAlive(current.anchor)
         and (not Entity.IsDormant or not Entity.IsDormant(current.anchor)) then
         current.point = Entity.GetAbsOrigin(current.anchor) or current.point
@@ -2139,9 +2346,10 @@ local function lane_tick(hero, player, origin, current, level, now)
         end
     end
 
+    local orb = find_lane_orb(hero)
     local attack_ready = now >= (match.lane_attack_at or 0)
     local can_engage = hp_ratio > 0.5 and now >= (match.lane_safe_until or 0)
-    local candidate, candidate_score, candidate_in_range, candidate_enemy
+    local candidate, candidate_score, candidate_in_range, candidate_enemy, candidate_orb
     for _, entry in ipairs(entries) do
         if can_engage and entry.allied_side and entry.dist <= 990 then
             local unit = entry.unit
@@ -2149,6 +2357,9 @@ local function lane_tick(hero, player, origin, current, level, now)
             local max_health = math.max(1, Entity.GetMaxHealth(unit))
             if health > 0 then
                 local low, high = hero_hit_damage(hero, unit)
+                local orb_hit = orb and entry.enemy and entry.dist <= orb.range + 30
+                local orb_bonus = orb_hit and orb.bonus > 0 and orb.bonus or 0
+                local hit_high = high + orb_bonus
                 local in_range = entry.dist <= range + 30
                 local approach_time = 0
                 if not in_range then
@@ -2165,11 +2376,16 @@ local function lane_tick(hero, player, origin, current, level, now)
                 local delay = math.max(approach_time, cooldown_wait) + turn + windup + travel + latency
                 local allied = not entry.enemy
                 local threshold = max_health * creep_deny_percent(unit) / 100
-                local immediate = in_range and health <= high
+                local immediate = in_range and health <= hit_high
                     and (not allied or health <= threshold)
                 local lethal, priority = false, 0
                 if immediate then
-                    lethal, priority = true, (health <= low and 3 or 2)
+                    lethal = true
+                    if orb_bonus > 0 and health > high then
+                        priority = 1.5
+                    else
+                        priority = health <= low and 3 or 2
+                    end
                 else
                     local inc_min, inc_max = predict_incoming_damage(hero, unit, delay)
                     local regen = math.max(0, get_number(NPC.GetHealthRegen, 0, unit)) * delay
@@ -2177,10 +2393,12 @@ local function lane_tick(hero, player, origin, current, level, now)
                     local before_low = health + regen - inc_max
                     -- Like the game (and self_play), deny eligibility is checked when
                     -- the attack order starts, killability when the hit lands.
-                    if before_low > 0 and before_high > 0 and before_high <= high
+                    if before_low > 0 and before_high > 0 and before_high <= hit_high
                         and (not allied or health <= threshold) then
                         lethal = true
-                        priority = ((not allied) and 1 or 0.6) + (before_high <= low and 0.5 or 0)
+                        local orb_only = orb_bonus > 0 and before_high > high
+                        priority = ((not allied) and (orb_only and 0.9 or 1) or 0.6)
+                            + (before_high <= low and 0.5 or 0)
                     end
                 end
                 if lethal then
@@ -2196,6 +2414,7 @@ local function lane_tick(hero, player, origin, current, level, now)
                     if not candidate or score > candidate_score then
                         candidate, candidate_score = entry, score
                         candidate_in_range, candidate_enemy = in_range, not allied
+                        candidate_orb = orb_hit and orb or nil
                     end
                 end
             end
@@ -2216,10 +2435,20 @@ local function lane_tick(hero, player, origin, current, level, now)
             return true
         end
         if not attack_ready then return true end
-        status(candidate_enemy and "last-hit" or "deny",
-            candidate_enemy and "Добиваю вражеского крипа." or "Добиваю союзного крипа (deny).")
-        attack(hero, player, main, now, true)
-        match.lane_attack_at = now + hero_attack_period(hero)
+        local orb_attacked = false
+        if candidate_enemy and candidate_orb and cast_orb_attack(candidate_orb, main) then
+            status("last-hit-orb", "Добиваю вражеского крипа орб-способностью.")
+            last_order = { kind = "attack", target = main, at = now }
+            match.lane_attack_at = now + math.max(hero_attack_period(hero),
+                get_number(Ability.GetCastPoint, 0, candidate_orb.spell) + 0.1)
+            orb_attacked = true
+        end
+        if not orb_attacked then
+            status(candidate_enemy and "last-hit" or "deny",
+                candidate_enemy and "Добиваю вражеского крипа." or "Добиваю союзного крипа (deny).")
+            attack(hero, player, main, now, true)
+            match.lane_attack_at = now + hero_attack_period(hero)
+        end
         if ui.hit_and_run:Get() and nearest_enemy
             and nearest_dist <= math.max(max_enemy_range, 500) + 120 then
             local turn = math.max(0, get_number(NPC.GetTimeToFace, 0, hero, main))
@@ -2233,6 +2462,47 @@ local function lane_tick(hero, player, origin, current, level, now)
             match.hit_run = nil
         end
         return true
+    end
+
+    if lane_harass_tick(hero, player, origin, center, hp_ratio, tower_danger, now) then return true end
+
+    if push and can_engage then
+        local target, target_dist, target_pos, target_ratio
+        for _, entry in ipairs(entries) do
+            if entry.enemy and entry.allied_side and entry.dist <= 990 then
+                local health = Entity.GetHealth(entry.unit)
+                local max_health = math.max(1, Entity.GetMaxHealth(entry.unit))
+                local ratio = health / max_health
+                if health > 0 and (not target or ratio < target_ratio
+                    or (ratio == target_ratio and entry.dist < target_dist)) then
+                    target, target_dist, target_pos, target_ratio = entry.unit, entry.dist, entry.pos, ratio
+                end
+            end
+        end
+        if target then
+            if target_dist > range + 30 then
+                local point = stand_point(origin, target_pos, edge)
+                    or stand_point(origin, target_pos, math.max(70, edge - 85))
+                if point then
+                    status("push-move", "Подхожу к крипам для пуша линии.")
+                    move(hero, point, target, now)
+                end
+                return true
+            end
+            if not attack_ready then return true end
+            status("lane-push", "Пушу линию: атакую крипов.")
+            attack(hero, player, target, now, true)
+            match.lane_attack_at = now + hero_attack_period(hero)
+            if ui.hit_and_run:Get() and nearest_enemy
+                and nearest_dist <= math.max(max_enemy_range, 500) + 120 then
+                local turn = math.max(0, get_number(NPC.GetTimeToFace, 0, hero, target))
+                local ready_at = now + windup + turn + latency + 0.08
+                match.hit_run = { target = target, ready_at = ready_at, until_time = ready_at + 0.7 }
+            else
+                match.hit_run = nil
+            end
+            return true
+        end
     end
 
     if nearest_enemy then
@@ -2772,6 +3042,18 @@ local function cast_enemy_defense(hero, enemy, hp_ratio, emergency)
     return false
 end
 
+local function lane_wave_near(hero, origin)
+    local team = Entity.GetTeamNum(hero)
+    local radius = math.min(ui.lane_radius and ui.lane_radius:Get() or 1700, 1000)
+    for _, unit in pairs(NPCs.InRadius(origin, radius, team, Enum.TeamType.TEAM_ENEMY) or {}) do
+        if enemy_lane_creep(unit, team) and (not Entity.IsDormant or not Entity.IsDormant(unit)) then
+            local pos = Entity.GetAbsOrigin(unit)
+            if pos and allied_point(hero, pos) and distance(origin, pos) <= radius then return true end
+        end
+    end
+    return false
+end
+
 local function enemy_response(hero, player, origin, now)
     local radius = ui.flee_radius:Get()
     if radius <= 0 then return false end
@@ -2848,6 +3130,21 @@ local function enemy_response(hero, player, origin, now)
         end
         match.enemy_next = now + 0.15
         return true
+    end
+
+    -- In lane a non-dangerous enemy hero is a target for harassment, not a reason to flee.
+    local lane_ready = current and current.wave and find_creep(hero, origin, current, 0)
+    if not lane_ready and not current and ui.waves and ui.waves:Get() then
+        lane_ready = lane_wave_near(hero, origin)
+    end
+    if lane_ready and lane_harass_enabled(hero, origin, hp_ratio, tower_danger)
+        and enemy and enemy_distance and enemy_distance <= lane_harass_radius(hero) then
+        local enemy_pos = Entity.GetAbsOrigin(enemy)
+        if enemy_pos and allied_point(hero, enemy_pos) and not enemy_tower_covers(hero, enemy_pos)
+            and (not current or not current.point or distance(current.point, enemy_pos) <= 1200) then
+            match.flee_active, match.flee_enemy, match.enemy_next, match.enemy_move_at = nil, nil, nil, nil
+            return false
+        end
     end
 
     if now < (match.enemy_next or 0) then return true end
@@ -2953,6 +3250,7 @@ local function update()
     local settings = table.concat({ ui.route_mode:Get(), ui.route_radius:Get(), ui.route_depth:Get(),
         tostring(ui.ancients:Get()), tostring(ui.waves:Get()), tostring(ui.unknown:Get()),
         tostring(ui.safe:Get()), tostring(ui.defend_nearby:Get()),
+        (ui.lane_mode and ui.lane_mode:Get() or 0), tostring(ui.harass and ui.harass:Get() or false),
         ui.lane_radius:Get(), ui.lane_interval:Get(), ui.min_level:Get() }, ":")
     if settings ~= route_settings then
         route_settings, current, route, plan_at = settings, nil, {}, now
@@ -3014,7 +3312,7 @@ local function update()
         return
     end
     if current.wave and not current.tower and lotus_tick(hero, player, hero_pos, current, now) then return end
-    if current.wave and creep and ui.last_hit:Get() then
+    if current.wave and creep then
         current.had_creeps = true
         lane_tick(hero, player, hero_pos, current, level, now)
         return
