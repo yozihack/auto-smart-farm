@@ -1,7 +1,7 @@
 -- asf.lua
 -- Auto Smart Farm — вкладка в стиле Jungle Bot
 
-local VERSION = "1.9.1.2"
+local VERSION = "1.9.1.3"
 
 local localization = qLocalization.new({
     en = {
@@ -106,6 +106,7 @@ local localization = qLocalization.new({
         asf_upd_banner_sub = "Auto Smart Farm • you have %s",
         asf_upd_banner_downloading = "Downloading %s...",
         asf_upd_banner_updated = "Updated to %s — reload scripts to apply",
+        asf_upd_banner_whats_new = "Updated to %s — what's new",
         asf_upd_banner_footer = "Script settings → Auto Update",
         asf_upd_banner_no_notes = "Changelog is not available yet",
     },
@@ -211,6 +212,7 @@ local localization = qLocalization.new({
         asf_upd_banner_sub = "Auto Smart Farm • у вас %s",
         asf_upd_banner_downloading = "Скачиваю обновление %s...",
         asf_upd_banner_updated = "Обновлено до %s — перезагрузите скрипты",
+        asf_upd_banner_whats_new = "Обновлено до %s — что нового",
         asf_upd_banner_footer = "Настройки скрипта → Автообновление",
         asf_upd_banner_no_notes = "Список изменений пока недоступен",
     },
@@ -570,10 +572,14 @@ local UPDATE_FILE = "asf.lua"
 local UPDATE_VERSION_FILE = "version.txt"
 local UPDATE_CHANGELOG_FILE = "changelog.txt"
 local UPDATE_CONFIG = "AutoSmartFarm"
-local UPDATE_BANNER_SECONDS = 30
+local UPDATE_BANNER_SECONDS = 45
 
 -- Embedded fallback notes in case changelog.txt is missing in the repository.
 local LOCAL_CHANGELOG = {
+    ["1.9.1.3"] = {
+        "Баннер обновления: показ сверху и после перезагрузки",
+        "Уведомление об обновлении в главном меню",
+    },
     ["1.9.1.2"] = {
         "Баннер обновления с ченджлогом: проверка на живом обновлении",
         "Автообновление: после установки баннер показывает «Обновлено до ... — перезагрузите скрипты»",
@@ -614,8 +620,9 @@ local updater = {
     deadline = nil, finish_check = nil, finish_download = nil,
     reload_at = nil, next_check = 0, started = false,
     status_text = nil, button_text = nil, last_auto = nil, path = nil,
-    changelog = nil, changelog_ver = nil, changelog_fetching = false,
-    banner_ver = nil, banner_until = 0,
+    changelog = nil, changelog_ver = nil, changelog_fetching = false, changelog_wait_ver = nil,
+    banner_ver = nil, banner_until = 0, banner_is_current = false,
+    notified_ver = nil, banner_drawn_ver = nil,
 }
 
 local function upd_text(key)
@@ -805,6 +812,28 @@ local function upd_parse_changelog(text, want)
     return {}
 end
 
+local function upd_banner_text(title, notes, max_notes)
+    local parts = { tostring(title) }
+    for i, note in ipairs(notes or {}) do
+        if i > (max_notes or 4) then break end
+        parts[#parts + 1] = "• " .. tostring(note)
+    end
+    return table.concat(parts, "\n")
+end
+
+local function upd_notify(text, duration)
+    if not (Render and type(Render.CenteredNotification) == "function") then return end
+    if text and text ~= "" then pcall(Render.CenteredNotification, text, duration or 8) end
+end
+
+local function upd_notify_available(version)
+    if not version or updater.notified_ver == version then return end
+    local notes = (updater.changelog_ver == version and updater.changelog)
+        or LOCAL_CHANGELOG[version] or {}
+    updater.notified_ver = version
+    upd_notify(upd_banner_text(upd_fmt("asf_upd_banner_title", version), notes, 4), 10)
+end
+
 local function upd_fetch_changelog(version)
     if not version or not (HTTP and type(HTTP.Request) == "function") then return end
     if updater.changelog_fetching and updater.changelog_wait_ver == version then return end
@@ -825,6 +854,7 @@ local function upd_fetch_changelog(version)
             updater.changelog = LOCAL_CHANGELOG[version]
             updater.changelog_ver = updater.changelog and version or nil
         end
+        if updater.banner_ver == version then upd_notify_available(version) end
     end
     local function step()
         if done then return end
@@ -848,6 +878,10 @@ local function upd_fetch_changelog(version)
                     end
                     upd_save("upd_changelog_ver", version)
                     upd_save("upd_changelog", clean)
+                    -- Fresh notes from GitHub deserve their own toast even if a
+                    -- fallback/local notification was already shown for this version.
+                    if updater.notified_ver == version then updater.notified_ver = nil end
+                    upd_notify_available(version)
                 end
                 return
             end
@@ -866,6 +900,7 @@ local function upd_show_banner(version)
     local lv, cv = upd_parse_ver(version), upd_parse_ver(VERSION)
     if not lv or not cv or upd_ver_cmp(lv, cv) <= 0 then return end
     updater.banner_ver = version
+    updater.banner_is_current = false
     updater.banner_until = os.clock() + UPDATE_BANNER_SECONDS
     if updater.changelog_ver ~= version then
         local cached_ver = tostring(upd_load("upd_changelog_ver", "") or "")
@@ -878,7 +913,10 @@ local function upd_show_banner(version)
     if (not updater.changelog or updater.changelog_ver ~= version) and LOCAL_CHANGELOG[version] then
         updater.changelog, updater.changelog_ver = LOCAL_CHANGELOG[version], version
     end
+    local notes = (updater.changelog_ver == version and updater.changelog) or LOCAL_CHANGELOG[version]
+    if notes and #notes > 0 then upd_notify_available(version) end
     upd_fetch_changelog(version)
+    if not (HTTP and type(HTTP.Request) == "function") then upd_notify_available(version) end
 end
 
 local function upd_body_valid(body, want)
@@ -1067,11 +1105,15 @@ function upd_install()
                 return
             end
             upd_save("upd_latest", want)
+            upd_save("upd_show_whats_new", want)
             log("Обновление установлено: " .. tostring(VERSION) .. " -> " .. tostring(want) .. " (" .. tostring(path) .. ")")
             updater.state, updater.err = "done", nil
             if updater.banner_ver == want then
                 updater.banner_until = os.clock() + UPDATE_BANNER_SECONDS
             end
+            local done_notes = (updater.changelog_ver == want and updater.changelog)
+                or LOCAL_CHANGELOG[want] or {}
+            upd_notify(upd_banner_text(upd_fmt("asf_upd_banner_updated", want), done_notes, 4), 10)
             if upd_auto_on() and Engine and type(Engine.IsInGame) == "function" and Engine.IsInGame() then
                 updater.reload_at = os.time() + 1
                 updater.state = "done"
@@ -1231,8 +1273,38 @@ local function upd_tick()
         end
         return
     end
-    if not auto then return end
     local now = os.time()
+    if not updater.whats_new_checked then
+        updater.whats_new_checked = true
+        local mark = tostring(upd_load("upd_show_whats_new", "") or "")
+        if mark ~= "" then
+            upd_save("upd_show_whats_new", "")
+            local mv, cv2 = upd_parse_ver(mark), upd_parse_ver(VERSION)
+            if mv and cv2 and upd_ver_cmp(mv, cv2) == 0 then
+                updater.latest = VERSION
+                updater.banner_ver = VERSION
+                updater.banner_is_current = true
+                updater.banner_until = os.clock() + UPDATE_BANNER_SECONDS
+                updater.state = "latest"
+                local notes = LOCAL_CHANGELOG[VERSION]
+                if not notes then
+                    local cached_ver = tostring(upd_load("upd_changelog_ver", "") or "")
+                    local cached = tostring(upd_load("upd_changelog", "") or "")
+                    if cached ~= "" and cached_ver == VERSION then
+                        local lines = upd_parse_changelog(cached, VERSION)
+                        if #lines > 0 then notes = lines end
+                    end
+                end
+                if notes then updater.changelog, updater.changelog_ver = notes, VERSION end
+                if updater.notified_ver ~= VERSION then
+                    updater.notified_ver = VERSION
+                    upd_notify(upd_banner_text(upd_fmt("asf_upd_banner_whats_new", VERSION), notes, 4), 10)
+                end
+                upd_render()
+            end
+        end
+    end
+    if not auto then return end
     if not updater.started then
         updater.started = true
         updater.next_check = now + UPDATE_START_DELAY
@@ -3703,19 +3775,30 @@ local function draw_update_banner()
     local until_time = updater.banner_until or 0
     local version = updater.banner_ver
     if not version or os.clock() >= until_time then return end
-    local lv, cv = upd_parse_ver(version), upd_parse_ver(VERSION)
-    if not lv or not cv or upd_ver_cmp(lv, cv) <= 0 then return end
+    local is_current = updater.banner_is_current and version == VERSION
+    if not is_current then
+        local lv, cv = upd_parse_ver(version), upd_parse_ver(VERSION)
+        if not lv or not cv or upd_ver_cmp(lv, cv) <= 0 then return end
+    end
     local screen = Render.ScreenSize()
     if not screen or type(screen.x) ~= "number" or type(screen.y) ~= "number" then return end
-    banner_title_font = banner_title_font or Render.LoadFont("Arial", 0, 700)
-    banner_body_font = banner_body_font or Render.LoadFont("Arial", 0, 500)
-    banner_small_font = banner_small_font or Render.LoadFont("Arial", 0, 400)
-    if not banner_title_font or not banner_body_font then return end
+    banner_title_font = banner_title_font or Render.LoadFont("Arial", 0, 600)
+    banner_body_font = banner_body_font or Render.LoadFont("Arial", 0, 600)
+    banner_small_font = banner_small_font or Render.LoadFont("Arial", 0, 600)
+    if not banner_title_font or not banner_body_font then
+        if not updater.banner_font_error then
+            updater.banner_font_error = true
+            log("Баннер обновления: не удалось загрузить шрифт")
+        end
+        return
+    end
     banner_small_font = banner_small_font or banner_body_font
 
     local st = updater.state
     local title
-    if st == "downloading" then
+    if is_current then
+        title = upd_fmt("asf_upd_banner_whats_new", version)
+    elseif st == "downloading" then
         title = upd_fmt("asf_upd_banner_downloading", version)
     elseif st == "done" or st == "reloading" then
         title = upd_fmt("asf_upd_banner_updated", version)
@@ -3773,6 +3856,10 @@ local function draw_update_banner()
         ly = ly + 18
     end
     Render.Text(banner_small_font, 10, footer, Vec2(x + pad + 6, ly + 2), Color(110, 200, 135, 235))
+    if updater.banner_drawn_ver ~= version then
+        updater.banner_drawn_ver = version
+        log("Баннер обновления показан: " .. tostring(version))
+    end
 end
 
 local function follow_camera()
@@ -3793,8 +3880,11 @@ function ASF.OnDraw()
     end
     local ok, err = pcall(function() draw_route(); draw_territory_map() end)
     if not ok then status("draw-error", "Отрисовка маршрута: " .. tostring(err)) end
-    local banner_ok = pcall(draw_update_banner)
-    if not banner_ok then updater.banner_draw_error = true end
+    local banner_ok, banner_err = pcall(draw_update_banner)
+    if not banner_ok and not updater.banner_draw_error then
+        updater.banner_draw_error = true
+        log("Баннер обновления: " .. tostring(banner_err))
+    end
 end
 
 function ASF.OnGameEnd()
