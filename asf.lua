@@ -1,7 +1,7 @@
 -- asf.lua
 -- Auto Smart Farm — вкладка в стиле Jungle Bot
 
-local VERSION = "1.9.1.3"
+local VERSION = "1.9.1.0"
 
 local localization = qLocalization.new({
     en = {
@@ -576,20 +576,12 @@ local UPDATE_BANNER_SECONDS = 45
 
 -- Embedded fallback notes in case changelog.txt is missing in the repository.
 local LOCAL_CHANGELOG = {
-    ["1.9.1.3"] = {
-        "Баннер обновления: показ сверху и после перезагрузки",
-        "Уведомление об обновлении в главном меню",
-    },
-    ["1.9.1.2"] = {
-        "Баннер обновления с ченджлогом: проверка на живом обновлении",
-        "Автообновление: после установки баннер показывает «Обновлено до ... — перезагрузите скрипты»",
-    },
-    ["1.9.1.1"] = {
-        "Баннер обновления сверху экрана с ченджлогом",
+    ["1.9.1.0"] = {
+        "Автообновление с GitHub (4-компонентные версии) и баннер сверху экрана с ченджлогом",
         "Режим линии: «Добивание (last hit / deny)» / «Пушить линию (бить крипов)»",
-        "Auto Orb: способности-модификаторы атаки для добивания и хараса",
-        "Харас вражеских героев на линии, когда нет добивания и это безопасно",
-        "Автообновление: поддержка 4-компонентных версий (1.9.1.1)",
+        "Auto Orb: способности-модификаторы атаки (Frost Arrows, Poison Attack, Burning Spear, Searing Arrows, Glaives of Wisdom и др.) для добивания и хараса",
+        "Харас вражеских героев на линии, когда нет добивания и это безопасно (без дайва под вышку, с учётом HP и hit-and-run)",
+        "Список способностей поддерживает AUTOCAST/орб-способности",
     },
 }
 local UPDATE_MIRRORS = {
@@ -793,9 +785,13 @@ local function upd_parse_changelog(text, want)
                     current = { version = nil, lines = {} }
                     sections[#sections + 1] = current
                 end
-                local item = trimmed:gsub("^[%*%-]+%s*", "")
-                item = item:gsub("^#+%s*", "")
-                if item ~= "" then current.lines[#current.lines + 1] = item end
+                -- Lines such as "Коммит: ..." / "Commit: ..." are hints for the
+                -- repository commit message and must not appear as banner notes.
+                if not trimmed:match("^[Кк]оммит%s*:") and not trimmed:match("^[Cc]ommit%s*:") then
+                    local item = trimmed:gsub("^[%*%-]+%s*", "")
+                    item = item:gsub("^#+%s*", "")
+                    if item ~= "" then current.lines[#current.lines + 1] = item end
+                end
             end
         end
     end
