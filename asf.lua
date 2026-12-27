@@ -1,7 +1,7 @@
 -- asf.lua
 -- Auto Smart Farm — вкладка в стиле Jungle Bot
 
-local VERSION = "1.9.1.0"
+local VERSION = "1.9.1.1"
 
 local localization = qLocalization.new({
     en = {
@@ -102,6 +102,12 @@ local localization = qLocalization.new({
         asf_upd_err_write = "Cannot write script file, update manually",
         asf_upd_err_path = "Script file not found, update manually",
         asf_upd_err_unset = "Update repository is not configured",
+        asf_upd_banner_title = "New version %s is available",
+        asf_upd_banner_sub = "Auto Smart Farm • you have %s",
+        asf_upd_banner_downloading = "Downloading %s...",
+        asf_upd_banner_updated = "Updated to %s — reload scripts to apply",
+        asf_upd_banner_footer = "Script settings → Auto Update",
+        asf_upd_banner_no_notes = "Changelog is not available yet",
     },
     ru = {
         asf_group_main = "Основные настройки",
@@ -201,6 +207,12 @@ local localization = qLocalization.new({
         asf_upd_err_write = "Не удалось записать файл скрипта, обновите вручную",
         asf_upd_err_path = "Файл скрипта не найден, обновите вручную",
         asf_upd_err_unset = "Репозиторий обновлений не настроен",
+        asf_upd_banner_title = "Вышло обновление %s",
+        asf_upd_banner_sub = "Auto Smart Farm • у вас %s",
+        asf_upd_banner_downloading = "Скачиваю обновление %s...",
+        asf_upd_banner_updated = "Обновлено до %s — перезагрузите скрипты",
+        asf_upd_banner_footer = "Настройки скрипта → Автообновление",
+        asf_upd_banner_no_notes = "Список изменений пока недоступен",
     },
 })
 
@@ -547,15 +559,29 @@ end
 --  Автообновление (GitHub)
 -- ============================================================
 -- What to upload to the GitHub repository:
---   <UPDATE_BRANCH>: asf.lua      — this script (version inside VERSION)
---   <UPDATE_BRANCH>: version.txt  — plain text with the latest version, e.g. 1.9.0
+--   <UPDATE_BRANCH>: asf.lua       — this script (version inside VERSION)
+--   <UPDATE_BRANCH>: version.txt   — plain text with the latest version, e.g. 1.9.1.1
+--   <UPDATE_BRANCH>: changelog.txt — release notes for the latest version
 -- Leave UPDATE_REPO empty ("") to keep the updater inert (no network requests).
 
 local UPDATE_REPO = "yozihack/auto-smart-farm" -- "user/repo" on GitHub
 local UPDATE_BRANCH = "main"
 local UPDATE_FILE = "asf.lua"
 local UPDATE_VERSION_FILE = "version.txt"
+local UPDATE_CHANGELOG_FILE = "changelog.txt"
 local UPDATE_CONFIG = "AutoSmartFarm"
+local UPDATE_BANNER_SECONDS = 30
+
+-- Embedded fallback notes in case changelog.txt is missing in the repository.
+local LOCAL_CHANGELOG = {
+    ["1.9.1.1"] = {
+        "Баннер обновления сверху экрана с ченджлогом",
+        "Режим линии: «Добивание (last hit / deny)» / «Пушить линию (бить крипов)»",
+        "Auto Orb: способности-модификаторы атаки для добивания и хараса",
+        "Харас вражеских героев на линии, когда нет добивания и это безопасно",
+        "Автообновление: поддержка 4-компонентных версий (1.9.1.1)",
+    },
+}
 local UPDATE_MIRRORS = {
     { format = "https://raw.githubusercontent.com/%s/%s/%s", raw = true },
     { format = "https://gcore.jsdelivr.net/gh/%s@%s/%s" },
@@ -578,11 +604,14 @@ end
 
 local updater = {
     repo = UPDATE_REPO, branch = UPDATE_BRANCH, file = UPDATE_FILE, version_file = UPDATE_VERSION_FILE,
+    changelog_file = UPDATE_CHANGELOG_FILE,
     state = "idle", err = nil, latest = nil,
     checking = false, downloading = false, gen = 0,
     deadline = nil, finish_check = nil, finish_download = nil,
     reload_at = nil, next_check = 0, started = false,
     status_text = nil, button_text = nil, last_auto = nil, path = nil,
+    changelog = nil, changelog_ver = nil, changelog_fetching = false,
+    banner_ver = nil, banner_until = 0,
 }
 
 local function upd_text(key)
@@ -702,6 +731,150 @@ local function upd_request(url, tag, callback)
     local ok, sent = pcall(HTTP.Request, "GET", url,
         { timeout = UPDATE_NET_TIMEOUT, headers = upd_headers() }, callback, tag)
     return ok and sent ~= false
+end
+
+local function upd_clean_changelog(text)
+    if type(text) ~= "string" then return nil end
+    if text:sub(1, 3) == "\239\187\191" then text = text:sub(4) end
+    if text:find("^%s*<") then return nil end
+    if #text > 16000 then text = text:sub(1, 16000) end
+    return text
+end
+
+local function upd_header_version(line)
+    local raw = line
+    local header = false
+    if raw:match("^#") or raw:match("^%*%*") then
+        header = true
+        raw = raw:gsub("^#+%s*", ""):gsub("^%*+%s*", ""):gsub("%*+%s*$", "")
+    end
+    raw = raw:gsub("^[Vv]ersion%s+", ""):gsub("^[Uu]pdate%s+", ""):gsub("^[Vv]%s*", "")
+    local ver = raw:match("^(%d+%.%d+%.%d+%.%d+)%s*$")
+        or raw:match("^(%d+%.%d+%.%d+)%s*$")
+        or raw:match("^(%d+%.%d+)%s*$")
+    if ver then return ver end
+    ver = raw:match("^(%d+%.%d+%.%d+%.%d+)[%s%-:]+")
+        or raw:match("^(%d+%.%d+%.%d+)[%s%-:]+")
+        or raw:match("^(%d+%.%d+)[%s%-:]+")
+    if ver then return ver end
+    if header then
+        ver = raw:match("(%d+%.%d+%.%d+%.%d+)")
+            or raw:match("(%d+%.%d+%.%d+)")
+            or raw:match("(%d+%.%d+)")
+        if ver then return ver end
+    end
+    return nil
+end
+
+-- Supports plain lists and sections like "## v1.9.1.1" / "v1.9.1.1" / "**1.9.1.1**".
+local function upd_parse_changelog(text, want)
+    local sections, current = {}, nil
+    if type(text) ~= "string" then return {} end
+    for line in (text .. "\n"):gmatch("([^\r\n]*)\r?\n") do
+        local trimmed = line:gsub("^%s+", ""):gsub("%s+$", "")
+        if trimmed ~= "" then
+            local ver = upd_header_version(trimmed)
+            if ver then
+                current = { version = ver, lines = {} }
+                sections[#sections + 1] = current
+            else
+                if not current then
+                    current = { version = nil, lines = {} }
+                    sections[#sections + 1] = current
+                end
+                local item = trimmed:gsub("^[%*%-]+%s*", "")
+                item = item:gsub("^#+%s*", "")
+                if item ~= "" then current.lines[#current.lines + 1] = item end
+            end
+        end
+    end
+    local wanted = upd_parse_ver(want)
+    if wanted then
+        for _, sec in ipairs(sections) do
+            local sv = sec.version and upd_parse_ver(sec.version)
+            if sv and upd_ver_cmp(sv, wanted) == 0 and #sec.lines > 0 then
+                return sec.lines
+            end
+        end
+    end
+    if #sections > 0 and #sections[1].lines > 0 then return sections[1].lines end
+    return {}
+end
+
+local function upd_fetch_changelog(version)
+    if not version or not (HTTP and type(HTTP.Request) == "function") then return end
+    if updater.changelog_fetching and updater.changelog_wait_ver == version then return end
+    updater.changelog_fetching = true
+    updater.changelog_wait_ver = version
+    local index, done = 0, false
+    local function clear_wait()
+        if updater.changelog_wait_ver == version then
+            updater.changelog_fetching = false
+            updater.changelog_wait_ver = nil
+        end
+    end
+    local function finish()
+        if done then return end
+        done = true
+        clear_wait()
+        if updater.banner_ver == version and (not updater.changelog or updater.changelog_ver ~= version) then
+            updater.changelog = LOCAL_CHANGELOG[version]
+            updater.changelog_ver = updater.changelog and version or nil
+        end
+    end
+    local function step()
+        if done then return end
+        index = index + 1
+        local mirror = UPDATE_MIRRORS[index]
+        if not mirror then finish() return end
+        local cur, settled = index, false
+        local function on_response(res)
+            if settled or done then return end
+            settled = true
+            local code = tonumber(res and res.code) or 0
+            local body = code == 200 and type(res and res.response) == "string" and res.response or nil
+            local clean = body and upd_clean_changelog(body)
+            if clean and clean ~= "" then
+                done = true
+                clear_wait()
+                if updater.banner_ver == version then
+                    local lines = upd_parse_changelog(clean, version)
+                    if #lines > 0 then
+                        updater.changelog, updater.changelog_ver = lines, version
+                    end
+                    upd_save("upd_changelog_ver", version)
+                    upd_save("upd_changelog", clean)
+                end
+                return
+            end
+            step()
+        end
+        local url = upd_url(mirror, updater.branch, updater.changelog_file)
+        if not upd_request(url, "asf_upd_log_" .. tostring(version) .. "_" .. cur, on_response) and not settled then
+            settled = true
+            step()
+        end
+    end
+    step()
+end
+
+local function upd_show_banner(version)
+    local lv, cv = upd_parse_ver(version), upd_parse_ver(VERSION)
+    if not lv or not cv or upd_ver_cmp(lv, cv) <= 0 then return end
+    updater.banner_ver = version
+    updater.banner_until = os.clock() + UPDATE_BANNER_SECONDS
+    if updater.changelog_ver ~= version then
+        local cached_ver = tostring(upd_load("upd_changelog_ver", "") or "")
+        local cached = tostring(upd_load("upd_changelog", "") or "")
+        if cached ~= "" and cached_ver == version then
+            local lines = upd_parse_changelog(cached, version)
+            if #lines > 0 then updater.changelog, updater.changelog_ver = lines, version end
+        end
+    end
+    if (not updater.changelog or updater.changelog_ver ~= version) and LOCAL_CHANGELOG[version] then
+        updater.changelog, updater.changelog_ver = LOCAL_CHANGELOG[version], version
+    end
+    upd_fetch_changelog(version)
 end
 
 local function upd_body_valid(body, want)
@@ -892,6 +1065,9 @@ function upd_install()
             upd_save("upd_latest", want)
             log("Обновление установлено: " .. tostring(VERSION) .. " -> " .. tostring(want) .. " (" .. tostring(path) .. ")")
             updater.state, updater.err = "done", nil
+            if updater.banner_ver == want then
+                updater.banner_until = os.clock() + UPDATE_BANNER_SECONDS
+            end
             if upd_auto_on() and Engine and type(Engine.IsInGame) == "function" and Engine.IsInGame() then
                 updater.reload_at = os.time() + 1
                 updater.state = "done"
@@ -951,6 +1127,7 @@ function upd_check(manual)
         local bv, cv = upd_parse_ver(best), upd_parse_ver(VERSION)
         if bv and cv and upd_ver_cmp(bv, cv) > 0 then
             updater.state = "available"
+            upd_show_banner(best)
             upd_render()
             if upd_auto_on() then upd_install() end
         else
@@ -1060,6 +1237,7 @@ local function upd_tick()
         if updater.repo ~= "" and cv and cur and upd_ver_cmp(cv, cur) > 0 then
             updater.latest = cached
             updater.state = "available"
+            upd_show_banner(cached)
             upd_render()
         end
         return
@@ -3490,6 +3668,109 @@ local function draw_territory_map()
     end
 end
 
+local banner_title_font, banner_body_font, banner_small_font
+local function banner_text_width(font, size, text)
+    if Render.TextSize then
+        local ok, size_vec = pcall(Render.TextSize, font, size, text)
+        if ok and type(size_vec) == "table" and type(size_vec.x) == "number" then return size_vec.x end
+    end
+    return #tostring(text) * size * 0.55
+end
+
+local function banner_wrap(font, size, text, max_width)
+    local lines, line = {}, ""
+    for word in tostring(text):gmatch("%S+") do
+        local candidate = line == "" and word or (line .. " " .. word)
+        if line ~= "" and banner_text_width(font, size, candidate) > max_width then
+            lines[#lines + 1] = line
+            line = word
+        else
+            line = candidate
+        end
+    end
+    if line ~= "" then lines[#lines + 1] = line end
+    return lines
+end
+
+-- Top-of-screen banner shown when a newer version is found (with changelog).
+local function draw_update_banner()
+    if not (Render and Render.ScreenSize and Render.FilledRect and Render.Text and Render.LoadFont
+        and Color and Vec2) then return end
+    local until_time = updater.banner_until or 0
+    local version = updater.banner_ver
+    if not version or os.clock() >= until_time then return end
+    local lv, cv = upd_parse_ver(version), upd_parse_ver(VERSION)
+    if not lv or not cv or upd_ver_cmp(lv, cv) <= 0 then return end
+    local screen = Render.ScreenSize()
+    if not screen or type(screen.x) ~= "number" or type(screen.y) ~= "number" then return end
+    banner_title_font = banner_title_font or Render.LoadFont("Arial", 0, 700)
+    banner_body_font = banner_body_font or Render.LoadFont("Arial", 0, 500)
+    banner_small_font = banner_small_font or Render.LoadFont("Arial", 0, 400)
+    if not banner_title_font or not banner_body_font then return end
+    banner_small_font = banner_small_font or banner_body_font
+
+    local st = updater.state
+    local title
+    if st == "downloading" then
+        title = upd_fmt("asf_upd_banner_downloading", version)
+    elseif st == "done" or st == "reloading" then
+        title = upd_fmt("asf_upd_banner_updated", version)
+    else
+        title = upd_fmt("asf_upd_banner_title", version)
+    end
+    local subtitle = upd_fmt("asf_upd_banner_sub", VERSION)
+    local footer = upd_text("asf_upd_banner_footer")
+
+    local width = math.min(720, math.max(320, screen.x - 80))
+    local pad = 14
+    local inner = width - pad * 2 - 6
+    local notes = (updater.changelog_ver == version and updater.changelog) or LOCAL_CHANGELOG[version]
+    local note_lines = {}
+    if notes and #notes > 0 then
+        for _, note in ipairs(notes) do
+            local wrapped = banner_wrap(banner_body_font, 13, "• " .. tostring(note), inner)
+            for _, part in ipairs(wrapped) do note_lines[#note_lines + 1] = part end
+        end
+    end
+    if #note_lines == 0 then
+        note_lines[1] = upd_text("asf_upd_banner_no_notes")
+    end
+    local max_lines = 8
+    local truncated = #note_lines > max_lines
+    if truncated then
+        local cut = {}
+        for i = 1, max_lines do cut[i] = note_lines[i] end
+        cut[max_lines] = cut[max_lines] .. " …"
+        note_lines = cut
+    end
+    local title_lines = banner_wrap(banner_title_font, 16, title, inner)
+    local title_height = #title_lines * 20
+    local notes_top = pad + title_height + 18 + 10
+    local height = notes_top + #note_lines * 18 + 22 + pad
+    local x = math.floor((screen.x - width) / 2)
+    local y = 14
+    if y + height > screen.y - 8 then y = math.max(6, math.floor((screen.y - height) / 2)) end
+
+    Render.FilledRect(Vec2(x, y), Vec2(x + width, y + height), Color(10, 15, 22, 238), 8)
+    Render.FilledRect(Vec2(x, y), Vec2(x + width, y + 3), Color(90, 220, 130, 255), 2)
+    Render.FilledRect(Vec2(x, y + 3), Vec2(x + 3, y + height), Color(90, 220, 130, 190), 2)
+
+    local ty = y + pad - 2
+    for _, line in ipairs(title_lines) do
+        Render.Text(banner_title_font, 16, line, Vec2(x + pad + 6, ty), Color(240, 245, 250, 255))
+        ty = ty + 20
+    end
+    Render.Text(banner_body_font, 11, subtitle, Vec2(x + pad + 6, ty + 2), Color(150, 172, 188, 255))
+    local ly = y + notes_top
+    for i, line in ipairs(note_lines) do
+        local color = Color(215, 224, 232, 255)
+        if truncated and i == #note_lines then color = Color(150, 168, 182, 255) end
+        Render.Text(banner_body_font, 13, line, Vec2(x + pad + 6, ly), color)
+        ly = ly + 18
+    end
+    Render.Text(banner_small_font, 10, footer, Vec2(x + pad + 6, ly + 2), Color(110, 200, 135, 235))
+end
+
 local function follow_camera()
     if not (ui.enable:Get() and ui.lock_camera:Get() and Engine and Engine.LookAt
         and Heroes and Heroes.GetLocal) then return end
@@ -3508,6 +3789,8 @@ function ASF.OnDraw()
     end
     local ok, err = pcall(function() draw_route(); draw_territory_map() end)
     if not ok then status("draw-error", "Отрисовка маршрута: " .. tostring(err)) end
+    local banner_ok = pcall(draw_update_banner)
+    if not banner_ok then updater.banner_draw_error = true end
 end
 
 function ASF.OnGameEnd()
