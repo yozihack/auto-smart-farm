@@ -1,7 +1,7 @@
 -- asf.lua
 -- Auto Smart Farm — вкладка в стиле Jungle Bot
 
-local VERSION = "1.9.1.1"
+local VERSION = "1.9.1.2"
 
 local localization = qLocalization.new({
     en = {
@@ -574,6 +574,10 @@ local UPDATE_BANNER_SECONDS = 30
 
 -- Embedded fallback notes in case changelog.txt is missing in the repository.
 local LOCAL_CHANGELOG = {
+    ["1.9.1.2"] = {
+        "Баннер обновления с ченджлогом: проверка на живом обновлении",
+        "Автообновление: после установки баннер показывает «Обновлено до ... — перезагрузите скрипты»",
+    },
     ["1.9.1.1"] = {
         "Баннер обновления сверху экрана с ченджлогом",
         "Режим линии: «Добивание (last hit / deny)» / «Пушить линию (бить крипов)»",
