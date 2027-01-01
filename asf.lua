@@ -1,10 +1,11 @@
 -- asf.lua
 -- Auto Smart Farm — вкладка в стиле Jungle Bot
 
-local VERSION = "1.9.1.2"
+local VERSION = "1.9.1.4"
 
-local localization = qLocalization.new({
+local translations = {
     en = {
+        asf_leg = "Maximum distance to next camp",
         asf_report = "Ideas and bug reports on Telegram",
         asf_group_main = "Main settings",
         asf_safe = "Stay on allied side", asf_map = "Show territory map", asf_double = "Try stacking two nearby camps",
@@ -86,6 +87,7 @@ local localization = qLocalization.new({
         asf_upd_auto_tip = "Check GitHub for a new version every hour and install it automatically.\nReloading scripts waits until you are out of a match.",
         asf_upd_status = "Auto-update status",
         asf_upd_status_tip = "Current version and update state",
+        asf_upd_notes = "What's new",
         asf_upd_check = "Check for updates",
         asf_upd_check_tip = "Check GitHub for a newer version of Auto Smart Farm",
         asf_upd_btn_install = "Update",
@@ -112,6 +114,7 @@ local localization = qLocalization.new({
         asf_upd_banner_no_notes = "Changelog is not available yet",
     },
     ru = {
+        asf_leg = "Макс. расстояние до следующего кемпа",
         asf_report = "Идеи и ошибки в Telegram",
         asf_group_main = "Основные настройки",
         asf_safe = "Фармить только на своей стороне", asf_map = "Показывать карту территории", asf_double = "Пробовать стак двух соседних кемпов",
@@ -193,6 +196,7 @@ local localization = qLocalization.new({
         asf_upd_auto_tip = "Проверять GitHub на новую версию раз в час и устанавливать её автоматически.\nПерезагрузка скриптов произойдёт только вне матча.",
         asf_upd_status = "Состояние автообновления",
         asf_upd_status_tip = "Текущая версия и состояние обновления",
+        asf_upd_notes = "Что нового",
         asf_upd_check = "Проверить обновления",
         asf_upd_check_tip = "Проверить на GitHub новую версию Auto Smart Farm",
         asf_upd_btn_install = "Обновить",
@@ -218,8 +222,53 @@ local localization = qLocalization.new({
         asf_upd_banner_footer = "Настройки скрипта → Автообновление",
         asf_upd_banner_no_notes = "Список изменений пока недоступен",
     },
-})
+}
 
+-- The shared localizer may load after ASF. Keep menu keys stable on both paths.
+local localization
+if qLocalization and type(qLocalization.new) == "function" then
+    localization = qLocalization.new(translations)
+else
+    local ok, lang = pcall(function()
+        local setting = Menu.Find("SettingsHidden", "", "", "", "Main", "Language")
+        return setting:List()[setting:Get() + 1]:lower()
+    end)
+    local dict = ok and (lang:find("ru") or lang:find("рус")) and translations.ru or translations.en
+    local function tr(k) return dict[k] or translations.en[k] or k end
+    local controls = {Switch=true, Slider=true, Bind=true, Combo=true, MultiSelect=true, Label=true, Button=true}
+    local function wrap(obj)
+        return setmetatable({}, { __index = function(proxy, method)
+            local fn = obj[method]
+            if type(fn) ~= "function" then return fn end
+            if method ~= "Create" and method ~= "ToolTip" and not controls[method] then
+                local forward = function(_, ...) return fn(obj, ...) end
+                rawset(proxy, method, forward)
+                return forward
+            end
+            return function(_, key, ...)
+                if method == "ToolTip" then return fn(obj, tr(key), ...) end
+                local result = fn(obj, key, ...)
+                if method == "Create" then
+                    if result.ForceLocalization and dict[key] then result:ForceLocalization(tr(key)) end
+                    return wrap(result)
+                end
+                if type(key) == "string" and dict[key] and result and result.ForceLocalization then
+                    result:ForceLocalization(tr(key))
+                    if method == "Combo" and result.Update then
+                        local labels = {}
+                        for i, label in ipairs((...)) do labels[i] = tr(label) end
+                        result:Update(labels)
+                    end
+                    return wrap(result)
+                end
+                return result
+            end
+        end })
+    end
+    localization = { Get = tr, WrapLibrary = function(menu)
+        return { Create = function(...) return wrap(menu.Create(...)) end }
+    end }
+end
 local UI = localization.WrapLibrary(Menu)
 local ui = {}
 
@@ -281,7 +330,7 @@ do
 
     ui.waves = g_lanes:Switch("asf_waves", true)
     ui.defend_nearby = g_lanes:Switch("asf_defend_nearby", true)
-    ui.lane_radius = g_lanes:Slider("asf_lane_radius", 500, 3200, 1700, "%d")
+    ui.lane_radius = g_lanes:Slider("asf_lane_radius", 500, 4000, 2200, "%d")
     ui.lane_interval = g_lanes:Slider("asf_lane_interval", 1, 10, 3, "%d")
     ui.safe = g_lanes:Switch("asf_safe", true)
     ui.territory_map = g_lanes:Switch("asf_map", true)
@@ -301,6 +350,7 @@ do
     local travel = patterns:Create("asf_travel", Enum.GroupSide.Right)
     ui.route_mode = route:Combo("asf_route_mode", { "asf_nearest", "asf_gold", "asf_xp" }, 0)
     ui.route_radius = route:Slider("asf_route_radius_full", 1000, 14000, 12000, "%d")
+    ui.leg = route:Slider("asf_leg", 1500, 6000, 3600, "%d")
     ui.route_depth = route:Slider("asf_route_depth", 1, 5, 3, "%d")
     ui.ancients = route:Switch("asf_ancients", true)
     ui.unknown = route:Switch("asf_unknown", true)
@@ -320,6 +370,7 @@ do
     ui.upd_button = g_upd:Button("asf_upd_check", function() end)
     ui.upd_button:Icon("\u{f019}")
     ui.upd_button:ToolTip("asf_upd_check_tip")
+    ui.upd_notes = g_upd:Button("asf_upd_notes", function() end)
     ui.report = g_upd:Label("asf_report", "\u{f188}")
     ui.report:ToolTip("asf_report")
     ui.report:ForceLocalization("TG @autosmartfarmbot | v" .. VERSION)
@@ -581,6 +632,13 @@ local UPDATE_BANNER_SECONDS = 45
 
 -- Embedded fallback notes in case changelog.txt is missing in the repository.
 local LOCAL_CHANGELOG = {
+    ["1.9.1.4"] = {
+        "Волны проверяются и во время фарма леса. После линии возможен возврат к кемпу.",
+        "Новый лимит до кемпа — 3600. Поиск волн — до 4000.",
+        "Повторная проверка кемпов после стака и пропадания крипов.",
+        "Отключён авто-Meld, сглажена камера, добавлен запуск без qLocalizer.",
+        "Обновлены перезагрузка и плашка. Добавлена кнопка «Что нового».",
+    },
     ["1.9.1.2"] = { "Блок «Автообновление» перенесён в левую колонку под «Настройки спотов»." },
     ["1.9.1.1"] = {
         "В разделе обновлений теперь видны @autosmartfarmbot и версия скрипта.",
@@ -602,7 +660,7 @@ local UPDATE_MIRRORS = {
 }
 local UPDATE_NET_TIMEOUT = 12
 local UPDATE_CHECK_EVERY = 3600
-local UPDATE_START_DELAY = 8
+local UPDATE_START_DELAY = 2
 local UPDATE_RETRY_AFTER = 1800
 local UPDATE_MIN_BYTES = 20000
 
@@ -702,6 +760,7 @@ local function upd_render()
         btn = upd_text("asf_upd_btn_reload")
     elseif st == "reloading" then
         text = upd_fmt("asf_upd_st_reloading", latest or "?")
+        btn = upd_text("asf_upd_btn_reload")
     elseif st == "latest" then
         text = upd_fmt("asf_upd_st_latest", VERSION)
         btn = upd_text("asf_upd_check")
@@ -1184,6 +1243,7 @@ function upd_check(manual)
             if upd_auto_on() then upd_install() end
         else
             updater.state = "latest"
+            if manual then updater.show_notes() end
             upd_render()
         end
     end
@@ -1221,10 +1281,21 @@ function upd_check(manual)
     step()
 end
 
+function updater.show_notes()
+    local latest = upd_parse_ver(updater.latest)
+    if latest and upd_ver_cmp(latest, upd_parse_ver(VERSION)) > 0 then
+        upd_show_banner(updater.latest)
+        return
+    end
+    updater.banner_ver, updater.banner_is_current = VERSION, true
+    updater.banner_until = os.clock() + UPDATE_BANNER_SECONDS
+    updater.changelog, updater.changelog_ver = LOCAL_CHANGELOG[VERSION] or {}, VERSION
+end
+
 local function upd_click()
     if updater.checking or updater.downloading then return end
     if updater.state == "done" or updater.state == "reloading" then
-        if updater.reload_at then return end
+        if updater.reload_at or updater.reload_timeout then return end
         updater.reload_at = os.time() + 1
         updater.state = "reloading"
         upd_render()
@@ -1255,6 +1326,14 @@ local function upd_tick()
         updater.finish_check, updater.finish_download = nil, nil
         if finish then pcall(finish) end
     end
+    if updater.reload_timeout then
+        if os.time() < updater.reload_timeout then return end
+        updater.reload_timeout = nil
+        updater.state = "done"
+        log("Перезагрузка не подтверждена. Перезагрузите скрипты через меню Umbrella.")
+        upd_render()
+        return
+    end
     if updater.reload_at and os.time() >= updater.reload_at then
         local in_game = Engine and type(Engine.IsInGame) == "function" and Engine.IsInGame()
         if in_game then
@@ -1268,8 +1347,10 @@ local function upd_tick()
         updater.state = "reloading"
         upd_render()
         if Engine and type(Engine.ReloadScriptSystem) == "function" then
-            local ok = pcall(Engine.ReloadScriptSystem)
-            if not ok then
+            updater.reload_timeout = os.time() + 5
+            local ok, result = pcall(Engine.ReloadScriptSystem)
+            if not ok or result == false then
+                updater.reload_timeout = nil
                 updater.state = "done"
                 upd_render()
             end
@@ -1332,21 +1413,34 @@ local function upd_tick()
     upd_check(false)
 end
 
+if ui.upd_notes and ui.upd_notes.SetCallback then
+    ui.upd_notes:SetCallback(function()
+        if updater.banner_ver and os.clock() < (updater.banner_until or 0) then
+            updater.banner_until = 0
+        else
+            updater.show_notes()
+        end
+    end)
+end
 if ui.upd_button and ui.upd_button.SetCallback then
     ui.upd_button:SetCallback(upd_click)
 end
 upd_render()
 
-local function plan_route(hero, origin, level, minute, now)
+local function camp_limit()
+    return math.min(ui.route_radius:Get(), ui.leg:Get())
+end
+
+local function plan_route(hero, origin, level, minute, now, waves_only)
     local speed = math.max(100, get_number(NPC.GetMoveSpeed, 300, hero))
     local damage = get_number(NPC.GetTrueDamage, 65, hero)
     local maximum = get_number(NPC.GetTrueMaximumDamage, damage, hero)
     local dps = math.max(30, (damage + maximum) / 2 * get_number(NPC.GetAttacksPerSecond, 0.8, hero))
-    local mode, radius = ui.route_mode:Get(), ui.route_radius:Get()
-    local candidates, camps = {}, camp_list()
+    local mode, radius = ui.route_mode:Get(), camp_limit()
+    local candidates, camps = {}, waves_only and {} or camp_list()
     local function add(camp, gold, xp, hp, confirmed)
         local d = distance(origin, camp.point)
-        if not allied_point(hero, camp.point) or d > radius or now < (blocked_until[camp.key] or 0) or (manta_camp and camp.key == manta_camp.key) then return end
+        if not allied_point(hero, camp.point) or d > (camp.wave and ui.lane_radius:Get() or radius) or now < (blocked_until[camp.key] or 0) or (manta_camp and camp.key == manta_camp.key) then return end
         local clear = math.max(1, hp / dps + 1)
         local confidence = confirmed and 1 or 0.60
         local reward = (mode == 2 and xp or gold) * confidence
@@ -1354,8 +1448,7 @@ local function plan_route(hero, origin, level, minute, now)
         local team = Entity.GetTeamNum(hero)
         local easy_lane_jungle = (team == 2 and camp.point.y < -1000)
             or (team == 3 and camp.point.y > 1000)
-        local preference = easy_lane_jungle and 700 or 0
-        camp.rank = mode == 0 and (-d + preference - (confirmed and 0 or 400))
+        camp.rank = mode == 0 and -d
             or reward / (clear + d / speed) * (easy_lane_jungle and 1.12 or 1)
         candidates[#candidates + 1] = camp
     end
@@ -1365,7 +1458,7 @@ local function plan_route(hero, origin, level, minute, now)
             and (not (camp.ancient or camp.kind == 3) or (ui.ancients:Get() and level >= ui.min_level:Get())) then
             local creep, _, ancient, units = find_creep(hero, origin, camp, level)
             local visible = FogOfWar and FogOfWar.IsPointVisible and FogOfWar.IsPointVisible(camp.point)
-            local respawn_due = cleared[camp.key] ~= nil and minute > cleared[camp.key]
+            local respawn_due = not visible and visited[camp.key] ~= minute and cleared[camp.key] ~= nil and minute > cleared[camp.key]
             if creep or respawn_due
                 or (not ancient and not visible and ui.unknown:Get() and visited[camp.key] ~= minute) then
                 local e = estimates[camp.kind] or (camp.ancient and estimates[3]) or estimates[1]
@@ -1408,7 +1501,8 @@ local function plan_route(hero, origin, level, minute, now)
             end
         end
         for _, wave in ipairs(wave_scan) do
-            if Entity.IsAlive(wave.anchor) and distance(origin, wave.point) <= ui.lane_radius:Get() then
+            if Entity.IsAlive(wave.anchor) and (not Entity.IsDormant or not Entity.IsDormant(wave.anchor)) then
+                wave.point = Entity.GetAbsOrigin(wave.anchor) or wave.point
                 add(wave, wave.gold, wave.xp, wave.hp, true)
             end
         end
@@ -1427,7 +1521,19 @@ local function plan_route(hero, origin, level, minute, now)
         end
     end
     local first = lead and table.remove(candidates, lead)
+    if waves_only then return {first} end
     if first then origin = first.point end
+    -- Keep reward scoring local even when a distant camp is stacked.
+    local closest = math.huge
+    for _, c in ipairs(candidates) do
+        if not c.wave then closest = math.min(closest, distance(origin, c.point)) end
+    end
+    for i = #candidates, 1, -1 do
+        local c = candidates[i]
+        if c.wave or distance(origin, c.point) > math.min(radius, closest + 1200) then
+            table.remove(candidates, i)
+        end
+    end
     local depth = ui.route_depth:Get() - (first and 1 or 0)
     local function prepend(result)
         if first then table.insert(result, 1, first) end
@@ -1438,9 +1544,10 @@ local function plan_route(hero, origin, level, minute, now)
         while #result < depth and #candidates > 0 do
             local best, cost
             for i, camp in ipairs(candidates) do
-                local d = #result == 0 and -camp.rank or distance(from, camp.point)
-                if not cost or d < cost then best, cost = i, d end
+                local d = distance(from, camp.point)
+                if d <= radius and (not cost or d < cost) then best, cost = i, d end
             end
+            if not best then break end
             local camp = table.remove(candidates, best)
             result[#result + 1], from = camp, camp.point
         end
@@ -1460,7 +1567,7 @@ local function plan_route(hero, origin, level, minute, now)
         end
         if #chain >= depth then return end
         for _, camp in ipairs(candidates) do
-            if not used[camp.key] then
+            if not used[camp.key] and distance(from, camp.point) <= radius then
                 local total = duration + distance(from, camp.point) / speed + camp.duration
                 if total <= 60 or #chain == 0 then
                     used[camp.key], chain[#chain + 1] = true, camp
@@ -1530,7 +1637,7 @@ local function ability_pick_ultimate(spell)
 end
 
 local function ability_pick_choosable(spell, name)
-    if name == "" then return false end
+    if name == "" or name == "templar_assassin_meld" then return false end
     if Ability.IsHidden then
         local ok, hidden = pcall(Ability.IsHidden, spell)
         if ok and hidden then return false end
@@ -1686,6 +1793,7 @@ local function ability_pick_sync()
 end
 
 local function ability_enabled(name)
+    if name == "templar_assassin_meld" then return false end
     local st = ability_picker
     if not st.key then return true end
     return st.enabled[name] == true
@@ -3111,7 +3219,18 @@ local function stack_tick(hero, player, origin, level, range, now, game_time)
     if not ui.auto_stack:Get() or game_time < 0 then stack = nil; return false end
     local minute, second = math.floor(game_time / 60), game_time % 60
     if stack then
-        if game_time >= stack.until_time then stack = nil; return false end
+        if game_time >= stack.until_time then
+            local pulled = stack
+            stack = nil
+            if game_time - pulled.until_time < 4 then
+                match.recheck = {pulled.first}
+                if pulled.second and pulled.nearby then table.insert(match.recheck, pulled.nearby) end
+                match.recheck_until = now + 22
+                current, route, travel_watch, last_order = nil, {}, nil, nil
+                plan_at = now
+            end
+            return false
+        end
         if game_time < stack.pull_at then return true end
         if ui.double_stack:Get() and not stack.second and second < 56.4 then
             local c = stack.nearby
@@ -3483,6 +3602,7 @@ local function update()
     match.last_hp = hp
     if max_hp > 0 and hp / max_hp < 0.30 then returning = true end
     if returning then
+        match.recheck, match.resume = nil, nil
         stack, current, route = nil, nil, {}
         local base = base_point(hero)
         if max_hp > 0 and hp / max_hp >= 0.95 then
@@ -3507,7 +3627,7 @@ local function update()
     if (NPC.IsChanneling and NPC.IsChanneling(hero))
         or (NPC.IsChannellingAbility and NPC.IsChannellingAbility(hero)) then return end
     if now < next_cast then return end
-    local settings = table.concat({ ui.route_mode:Get(), ui.route_radius:Get(), ui.route_depth:Get(),
+    local settings = table.concat({ ui.route_mode:Get(), ui.route_radius:Get(), ui.leg:Get(), ui.route_depth:Get(),
         tostring(ui.ancients:Get()), tostring(ui.waves:Get()), tostring(ui.unknown:Get()),
         tostring(ui.safe:Get()), tostring(ui.defend_nearby:Get()),
         (ui.lane_mode and ui.lane_mode:Get() or 0), tostring(ui.harass and ui.harass:Get() or false),
@@ -3516,63 +3636,116 @@ local function update()
         route_settings, current, route, plan_at = settings, nil, {}, now
         wave_at = -math.huge
         match.lane_at = nil
-        match.defense_at = nil
+        match.defense_at, match.recheck, match.resume, match.hit_run = nil, nil, nil, nil
     end
-    if current and not allied_point(hero, current.point) then current, route = nil, {} end
+    local limit = camp_limit()
+    local function valid(c)
+        return c and allied_point(hero, c.point) and distance(hero_pos, c.point) <= limit
+            and now >= (blocked_until[c.key] or 0) and (not manta_camp or c.key ~= manta_camp.key)
+            and (not (c.ancient or c.kind == 3) or (ui.ancients:Get() and level >= ui.min_level:Get()))
+    end
+    local function select_point(c)
+        current, route, travel_watch, last_approach, last_order = c, {}, nil, nil, nil
+        match.hit_run = nil
+    end
+    if current and not current.wave and not valid(current) then select_point(nil) end
+    local function take_wave(w)
+        if current and not current.wave and not current.pulled then
+            match.resume, match.resume_until = current, now + 30
+        end
+        select_point(w)
+        status("wave-switch", "Переключаюсь на волну: " .. w.key)
+    end
     if not stack and now >= (match.defense_at or 0) then
         match.defense_at = now + 0.5
         local defense = nearby_tower_wave(hero, hero_pos, now)
         if defense then
-            if not current or current.key ~= defense.key then
-                current, route, last_approach, travel_watch = defense, {}, nil, nil
-            else
-                current.anchor, current.point = defense.anchor, defense.point
-            end
+            if not current or current.key ~= defense.key then take_wave(defense)
+            else current.anchor, current.point = defense.anchor, defense.point end
         end
     end
     if stack_tick(hero, player, hero_pos, level, math.max(75, get_number(NPC.GetAttackRange, 150, hero)),
         now, game_time) then return end
-    if ui.waves:Get() and (not current or (not current.wave and not current.had_creeps))
-        and now >= (match.lane_at or 0) then
+    if match.recheck and now > match.recheck_until then match.recheck = nil end
+    while not current and match.recheck and #match.recheck > 0 do
+        local c = table.remove(match.recheck, 1)
+        if valid(c) then
+            c.pulled, c.verify_until = true, now + 3
+            select_point(c)
+            status("stack-back", "Возвращаюсь проверить стак: " .. c.key)
+        end
+    end
+    -- Scan independently of jungle combat, without rescoring every camp.
+    if ui.waves:Get() and (not current or not current.wave) and now >= (match.lane_at or 0)
+        and not (current and current.pulled and now < current.verify_until) then
         match.lane_at = now + ui.lane_interval:Get()
-        local proposal = plan_route(hero, hero_pos, level, minute, now)
-        if proposal[1] and proposal[1].wave then
-            route = proposal
-            current = table.remove(route, 1)
-        elseif not current and #route == 0 then
-            route, plan_at = proposal, now + 0.8
+        local wave = plan_route(hero, hero_pos, level, minute, now, true)[1]
+        if wave then take_wave(wave) end
+    end
+    if not current and match.resume then
+        local c = match.resume
+        match.resume = nil
+        if now <= match.resume_until and valid(c) and distance(hero_pos, c.point) <= 2200
+            and (find_creep(hero, hero_pos, c, level) or not (FogOfWar and FogOfWar.IsPointVisible and FogOfWar.IsPointVisible(c.point))) then
+            select_point(c)
+        end
+    end
+    if not current and now >= plan_at then
+        local fresh = plan_route(hero, hero_pos, level, minute, now)
+        select_point(table.remove(fresh, 1))
+        route, plan_at = fresh, now + 0.8
+        -- A fountain can be farther from the forest than one allowed leg.
+        -- Leave only toward the nearest eligible spot and reassess on the way.
+        local base = not current and base_point(hero)
+        if base and distance(hero_pos, base) <= 2400 and ui.unknown:Get() then
+            local nearest, best = nil, math.min(5400, ui.route_radius:Get())
+            for _, c in ipairs(camp_list()) do
+                local d = distance(hero_pos, c.point)
+                if d > limit and d <= best and allied_point(hero, c.point)
+                    and (not c.team or c.team == Entity.GetTeamNum(hero))
+                    and (not (c.ancient or c.kind == 3) or (ui.ancients:Get() and level >= ui.min_level:Get()))
+                    and visited[c.key] ~= minute and now >= (blocked_until[c.key] or 0)
+                    and not (manta_camp and c.key == manta_camp.key)
+                    and not (FogOfWar and FogOfWar.IsPointVisible and FogOfWar.IsPointVisible(c.point)
+                        and not find_creep(hero, hero_pos, c, level)) then
+                    nearest, best = c, d
+                end
+            end
+            if nearest then
+                local p = nearest.point
+                local fraction = math.min(1200, best - limit + 100) / best
+                local dest = Vector(hero_pos.x + (p.x - hero_pos.x) * fraction,
+                    hero_pos.y + (p.y - hero_pos.y) * fraction, hero_pos.z)
+                if not GridNav or not GridNav.IsTraversable or GridNav.IsTraversable(dest) then
+                    move(hero, dest, "leave-base", now)
+                    status("leave-base", "Выхожу с базы к ближнему лесу.")
+                    return
+                end
+            end
         end
     end
     if not current then
-        while #route > 0 do
-            local camp = table.remove(route, 1)
-            if allied_point(hero, camp.point) and (not camp.wave or distance(hero_pos, camp.point) <= ui.lane_radius:Get())
-                and now >= (blocked_until[camp.key] or 0) and (not manta_camp or camp.key ~= manta_camp.key)
-                and (visited[camp.key] ~= minute or find_creep(hero, hero_pos, camp, level)
-                    or (cleared[camp.key] ~= nil and minute > cleared[camp.key])) then
-                current = camp
-                break
-            end
-        end
-        if not current and now >= plan_at then
-            route = plan_route(hero, hero_pos, level, minute, now)
-            current = table.remove(route, 1)
-            plan_at = now + 0.8
-        end
-        if not current then
-            status("empty", "Нет доступных точек в радиусе маршрута.")
-            return
-        end
+        if last_order and last_order.target == "leave-base" and now < plan_at then return end
+        status("empty", "Нет доступных точек поблизости. Проверьте радиус фарма.")
+        return
     end
 
+    if match.logged_target ~= current.key then
+        match.logged_target = current.key
+        log(string.format("Цель %s, дистанция %.0f", tostring(current.key), distance(hero_pos, current.point)))
+    end
     local creep, creep_dist, has_ancient = find_creep(hero, hero_pos, current, level)
     if current.wave and (distance(hero_pos, current.point) > ui.lane_radius:Get()
         or not allied_point(hero, current.point)) then
-        current = nil
+        select_point(nil)
+        plan_at, wave_at = now, -math.huge
         return
     end
     if current.wave and not current.tower and lotus_tick(hero, player, hero_pos, current, now) then return end
     if current.wave and creep then
+        if not current.anchor or not Entity.IsAlive(current.anchor) or (Entity.IsDormant and Entity.IsDormant(current.anchor)) then
+            current.anchor, current.point = creep, Entity.GetAbsOrigin(creep)
+        end
         current.had_creeps = true
         lane_tick(hero, player, hero_pos, current, level, now)
         return
@@ -3580,10 +3753,16 @@ local function update()
     local range = math.max(75, get_number(NPC.GetAttackRange, 150, hero))
     if not creep then
         local visible = FogOfWar and FogOfWar.IsPointVisible and FogOfWar.IsPointVisible(current.point)
-        if current.wave or has_ancient or visible or distance(hero_pos, current.point) <= SCOUT_RADIUS then
+        local near = distance(hero_pos, current.point) <= SCOUT_RADIUS
+        if current.wave or has_ancient or near or (visible and not current.pulled) then
+            if not current.wave and not has_ancient and (current.had_creeps or current.pulled) then
+                current.empty_since = current.empty_since or now
+                if now - current.empty_since < 0.65 then return end
+            end
             visited[current.key] = minute
             if not current.wave and current.had_creeps and not has_ancient then cleared[current.key] = minute end
-            current, last_approach = nil, nil
+            select_point(nil)
+            plan_at, match.lane_at, wave_at = now, now, -math.huge
             -- Reserve the illusions' destination before assigning the hero a new leg.
             if manta_origin and cleared[manta_origin.key] then
                 manta_at = now
@@ -3592,6 +3771,7 @@ local function update()
             return
         end
         if travel_stalled(hero_pos, current.key, now) then
+            blocked_until[current.key] = now + 12
             visited[current.key], current, travel_watch = minute, nil, nil
             status("blocked", "Не могу дойти до точки. Пробую следующую.")
             return
@@ -3605,7 +3785,7 @@ local function update()
         travel_items(hero, now)
         return
     end
-    current.had_creeps = true
+    current.had_creeps, current.empty_since = true, nil
 
     local target_pos = Entity.GetAbsOrigin(creep)
     if not target_pos then return end
@@ -3630,6 +3810,7 @@ local function update()
             travel_items(hero, now)
             return
         end
+        attack(hero, player, creep, now)
         return
     end
     travel_watch = nil
@@ -3754,7 +3935,7 @@ local banner_title_font, banner_body_font, banner_small_font
 local function banner_text_width(font, size, text)
     if Render.TextSize then
         local ok, size_vec = pcall(Render.TextSize, font, size, text)
-        if ok and type(size_vec) == "table" and type(size_vec.x) == "number" then return size_vec.x end
+        if ok and size_vec and type(size_vec.x) == "number" then return size_vec.x end
     end
     return #tostring(text) * size * 0.55
 end
@@ -3788,9 +3969,9 @@ local function draw_update_banner()
     end
     local screen = Render.ScreenSize()
     if not screen or type(screen.x) ~= "number" or type(screen.y) ~= "number" then return end
-    banner_title_font = banner_title_font or Render.LoadFont("Arial", 0, 600)
-    banner_body_font = banner_body_font or Render.LoadFont("Arial", 0, 600)
-    banner_small_font = banner_small_font or Render.LoadFont("Arial", 0, 600)
+    banner_title_font = banner_title_font or Render.LoadFont("Inter", Enum.FontCreate.FONTFLAG_ANTIALIAS, Enum.FontWeight.BOLD)
+    banner_body_font = banner_body_font or Render.LoadFont("Inter", Enum.FontCreate.FONTFLAG_ANTIALIAS, Enum.FontWeight.NORMAL)
+    banner_small_font = banner_body_font
     if not banner_title_font or not banner_body_font then
         if not updater.banner_font_error then
             updater.banner_font_error = true
@@ -3814,14 +3995,14 @@ local function draw_update_banner()
     local subtitle = upd_fmt("asf_upd_banner_sub", VERSION)
     local footer = upd_text("asf_upd_banner_footer")
 
-    local width = math.min(720, math.max(320, screen.x - 80))
-    local pad = 14
+    local width = math.min(830, math.max(320, screen.x - 80))
+    local pad = 16
     local inner = width - pad * 2 - 6
     local notes = (updater.changelog_ver == version and updater.changelog) or LOCAL_CHANGELOG[version]
     local note_lines = {}
     if notes and #notes > 0 then
         for _, note in ipairs(notes) do
-            local wrapped = banner_wrap(banner_body_font, 13, "• " .. tostring(note), inner)
+            local wrapped = banner_wrap(banner_body_font, 15, "• " .. tostring(note), inner)
             for _, part in ipairs(wrapped) do note_lines[#note_lines + 1] = part end
         end
     end
@@ -3836,10 +4017,10 @@ local function draw_update_banner()
         cut[max_lines] = cut[max_lines] .. " …"
         note_lines = cut
     end
-    local title_lines = banner_wrap(banner_title_font, 16, title, inner)
-    local title_height = #title_lines * 20
-    local notes_top = pad + title_height + 18 + 10
-    local height = notes_top + #note_lines * 18 + 22 + pad
+    local title_lines = banner_wrap(banner_title_font, 19, title, inner)
+    local title_height = #title_lines * 24
+    local notes_top = pad + title_height + 21 + 11
+    local height = notes_top + #note_lines * 21 + 25 + pad
     local x = math.floor((screen.x - width) / 2)
     local y = 14
     if y + height > screen.y - 8 then y = math.max(6, math.floor((screen.y - height) / 2)) end
@@ -3850,18 +4031,18 @@ local function draw_update_banner()
 
     local ty = y + pad - 2
     for _, line in ipairs(title_lines) do
-        Render.Text(banner_title_font, 16, line, Vec2(x + pad + 6, ty), Color(240, 245, 250, 255))
-        ty = ty + 20
+        Render.Text(banner_title_font, 19, line, Vec2(x + pad + 6, ty), Color(240, 245, 250, 255))
+        ty = ty + 24
     end
-    Render.Text(banner_body_font, 11, subtitle, Vec2(x + pad + 6, ty + 2), Color(150, 172, 188, 255))
+    Render.Text(banner_body_font, 13, subtitle, Vec2(x + pad + 6, ty + 2), Color(150, 172, 188, 255))
     local ly = y + notes_top
     for i, line in ipairs(note_lines) do
         local color = Color(215, 224, 232, 255)
         if truncated and i == #note_lines then color = Color(150, 168, 182, 255) end
-        Render.Text(banner_body_font, 13, line, Vec2(x + pad + 6, ly), color)
-        ly = ly + 18
+        Render.Text(banner_body_font, 15, line, Vec2(x + pad + 6, ly), color)
+        ly = ly + 21
     end
-    Render.Text(banner_small_font, 10, footer, Vec2(x + pad + 6, ly + 2), Color(110, 200, 135, 235))
+    Render.Text(banner_small_font, 12, footer, Vec2(x + pad + 6, ly + 2), Color(110, 200, 135, 235))
     if updater.banner_drawn_ver ~= version then
         updater.banner_drawn_ver = version
         log("Баннер обновления показан: " .. tostring(version))
@@ -3875,7 +4056,17 @@ local function follow_camera()
     local hero = Heroes.GetLocal()
     if not hero then return end
     local point = Entity.GetAbsOrigin(hero)
-    if point then Engine.LookAt(point.x, point.y) end
+    if not point then return end
+    local now = os.clock()
+    local cam = match.camera
+    if not cam or now - cam.at > 0.3 or distance(cam, point) > 1600 then
+        cam = {x = point.x, y = point.y, at = now}
+        match.camera = cam
+    else
+        local alpha = 1 - math.exp(-12 * math.max(0, now - cam.at))
+        cam.x, cam.y, cam.at = cam.x + (point.x - cam.x) * alpha, cam.y + (point.y - cam.y) * alpha, now
+    end
+    Engine.LookAt(cam.x, cam.y)
 end
 
 function ASF.OnDraw()
@@ -3886,6 +4077,9 @@ function ASF.OnDraw()
     end
     local ok, err = pcall(function() draw_route(); draw_territory_map() end)
     if not ok then status("draw-error", "Отрисовка маршрута: " .. tostring(err)) end
+end
+
+function ASF.OnFrame()
     local banner_ok, banner_err = pcall(draw_update_banner)
     if not banner_ok and not updater.banner_draw_error then
         updater.banner_draw_error = true
@@ -3898,7 +4092,7 @@ function ASF.OnGameEnd()
     active_hero, last_game_time = nil, nil
 end
 
-function ASF.OnUpdate()
+function ASF.OnUpdateEx()
     local tick_ok, tick_err = pcall(upd_tick)
     if not tick_ok then
         if not updater.tick_error_logged then
@@ -3906,6 +4100,9 @@ function ASF.OnUpdate()
             log("Auto Update: " .. tostring(tick_err))
         end
     end
+end
+
+function ASF.OnUpdate()
     if Engine and Engine.IsInGame and not Engine.IsInGame() then return end
     local clock = os.clock()
     if clock >= next_ability_pick_sync then
