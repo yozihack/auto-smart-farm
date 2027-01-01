@@ -1,10 +1,11 @@
 -- asf.lua
 -- Auto Smart Farm — вкладка в стиле Jungle Bot
 
-local VERSION = "1.9.1.0"
+local VERSION = "1.9.1.1"
 
 local localization = qLocalization.new({
     en = {
+        asf_report = "Ideas and bug reports on Telegram",
         asf_group_main = "Main settings",
         asf_safe = "Stay on allied side", asf_map = "Show territory map", asf_double = "Try stacking two nearby camps",
         asf_lane_radius = "Maximum distance to wave", asf_lane_interval = "Recheck waves (seconds)",
@@ -111,6 +112,7 @@ local localization = qLocalization.new({
         asf_upd_banner_no_notes = "Changelog is not available yet",
     },
     ru = {
+        asf_report = "Идеи и ошибки в Telegram",
         asf_group_main = "Основные настройки",
         asf_safe = "Фармить только на своей стороне", asf_map = "Показывать карту территории", asf_double = "Пробовать стак двух соседних кемпов",
         asf_lane_radius = "Максимальная дистанция до волны", asf_lane_interval = "Проверять волны каждые (сек.)",
@@ -318,6 +320,9 @@ do
     ui.upd_button = g_upd:Button("asf_upd_check", function() end)
     ui.upd_button:Icon("\u{f019}")
     ui.upd_button:ToolTip("asf_upd_check_tip")
+    ui.report = g_upd:Label("asf_report", "\u{f188}")
+    ui.report:ToolTip("asf_report")
+    ui.report:ForceLocalization("TG @autosmartfarmbot | v" .. VERSION)
 end
 
 -- ============================================================
@@ -576,6 +581,10 @@ local UPDATE_BANNER_SECONDS = 45
 
 -- Embedded fallback notes in case changelog.txt is missing in the repository.
 local LOCAL_CHANGELOG = {
+    ["1.9.1.1"] = {
+        "В разделе обновлений теперь видны @autosmartfarmbot и версия скрипта.",
+        "В Telegram можно предложить идею или сообщить об ошибке со скриншотом.",
+    },
     ["1.9.1.0"] = {
         "Автообновление с GitHub (4-компонентные версии) и баннер сверху экрана с ченджлогом",
         "Режим линии: «Добивание (last hit / deny)» / «Пушить линию (бить крипов)»",
