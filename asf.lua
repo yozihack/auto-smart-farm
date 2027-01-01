@@ -1,7 +1,7 @@
 -- asf.lua
 -- Auto Smart Farm — вкладка в стиле Jungle Bot
 
-local VERSION = "1.9.1.1"
+local VERSION = "1.9.1.2"
 
 local localization = qLocalization.new({
     en = {
@@ -312,7 +312,7 @@ do
     ui.blink:ToolTip("asf_blink_tip")
     ui.disperser = travel:Switch("asf_disperser", true)
 
-    local g_upd = page:Create("asf_group_update", Enum.GroupSide.Right)
+    local g_upd = page:Create("asf_group_update", Enum.GroupSide.Left)
     ui.upd_auto = g_upd:Switch("asf_upd_auto", true, "\u{f021}")
     ui.upd_auto:ToolTip("asf_upd_auto_tip")
     ui.upd_status = g_upd:Label("asf_upd_status", "\u{f05a}")
@@ -581,6 +581,7 @@ local UPDATE_BANNER_SECONDS = 45
 
 -- Embedded fallback notes in case changelog.txt is missing in the repository.
 local LOCAL_CHANGELOG = {
+    ["1.9.1.2"] = { "Блок «Автообновление» перенесён в левую колонку под «Настройки спотов»." },
     ["1.9.1.1"] = {
         "В разделе обновлений теперь видны @autosmartfarmbot и версия скрипта.",
         "В Telegram можно предложить идею или сообщить об ошибке со скриншотом.",
