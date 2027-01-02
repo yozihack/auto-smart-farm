@@ -1,7 +1,7 @@
 -- asf.lua
 -- Auto Smart Farm — вкладка в стиле Jungle Bot
 
-local VERSION = "1.9.1.5"
+local VERSION = "1.9.1.6"
 
 local translations = {
     en = {
@@ -11,7 +11,8 @@ local translations = {
         asf_v5_mid = "2 • Mid",
         asf_v5_off = "3 • Offlane",
         asf_v5_custom = "Custom camps",
-        asf_v5_custom_tip = "Custom: enable the territory map and click camps with the menu open. Green = selected.",
+    asf_v5_custom_tip = "Custom camps: click your camps on the map in a match. Green = selected.",
+    asf_edit_camps = "Select camps on map",
         asf_v5_quiet = "Ignore unless threatened",
         asf_v5_busy = "Skip occupied waves",
         asf_v5_meld = "Meld + attack on neutrals",
@@ -136,7 +137,8 @@ local translations = {
         asf_v5_mid = "2 • Центр",
         asf_v5_off = "3 • Сложная линия",
         asf_v5_custom = "Свои кемпы",
-        asf_v5_custom_tip = "Свои кемпы: включите карту территории и нажимайте на лагеря при открытом меню. Зелёные выбраны.",
+    asf_v5_custom_tip = "В матче нажимайте на свои лагеря на карте. Зелёные выбраны.",
+    asf_edit_camps = "Выбрать кемпы на карте",
         asf_v5_quiet = "Игнорировать без угрозы",
         asf_v5_busy = "Пропускать занятые волны",
         asf_v5_meld = "Meld + атака по нейтралам",
@@ -303,6 +305,7 @@ else
 end
 local UI = localization.WrapLibrary(Menu)
 local ui = {}
+local pin_camps = false
 
 do
     local tab = UI.Create("Scripts", "Scripts", "Auto Push & Farm")
@@ -383,6 +386,10 @@ do
     local travel = patterns:Create("asf_travel", Enum.GroupSide.Right)
     ui.role = route:Combo("asf_v5_role", {"asf_v5_any", "asf_v5_carry", "asf_v5_mid", "asf_v5_off", "asf_v5_custom"}, 0)
     ui.role:ToolTip("asf_v5_custom_tip")
+ui.edit_camps = route:Button("asf_edit_camps", function()
+    ui.role:Set(4)
+    pin_camps = true
+end)
     ui.meld = travel:Switch("asf_v5_meld", true)
     ui.route_mode = route:Combo("asf_route_mode", { "asf_nearest", "asf_gold", "asf_xp" }, 0)
     ui.route_radius = route:Slider("asf_route_radius_full", 1000, 14000, 12000, "%d")
@@ -698,6 +705,12 @@ local UPDATE_BANNER_SECONDS = math.huge
 
 -- Embedded fallback notes in case changelog.txt is missing in the repository.
 local LOCAL_CHANGELOG = {
+    ["1.9.1.6"] = {
+        "В Farm Pattern появилась кнопка «Выбрать кемпы на карте».",
+        "Выбор работает даже при выключенном фарме и скрытой карте территории.",
+        "Увеличены точки и область клика. Добавлен счётчик выбранных кемпов.",
+        "Баннер обновления больше не блокирует выбор кемпов вне своих кнопок.",
+    },
     ["1.9.1.5"] = {
         "Крупная карточка обновления с кнопками и страницами. Автопроверка каждые 5 минут.",
         "Паттерн фарма: выбор роли или своих кемпов на карте.",
@@ -4006,9 +4019,18 @@ local function draw_route()
 end
 
 local map_image, map_font
+function ASF.editingCamps()
+    if ui.role:Get() ~= 4 then pin_camps = false; return false end
+    return pin_camps or (Menu.Opened and Menu.Opened())
+end
+
 local function draw_territory_map()
-    if not ui.enable:Get() or not ui.territory_map:Get()
-        or not (Render and Render.ScreenSize and Render.LoadImage and Render.Image and Render.FilledRect
+    match.map_hits = nil
+    local editing = ASF.editingCamps()
+    if not editing and (not ui.enable:Get() or not ui.territory_map:Get()) then return end
+    local hero = Heroes.GetLocal()
+    if not hero then return end
+        if not (Render and Render.ScreenSize and Render.LoadImage and Render.Image and Render.FilledRect
             and Render.Line and Render.FilledCircle and Render.Circle and Render.Text and Color and Vec2) then return end
     local screen = Render.ScreenSize()
     local size = math.min(ui.role:Get()==4 and 360 or 240, math.max(165, screen.y * 0.38))
@@ -4026,7 +4048,7 @@ local function draw_territory_map()
     local bottom_left = world_point(-9024, -8896)
     local bottom_right = world_point(8896, -8896)
     if Render.FilledTriangle then
-        local ally = Entity.GetTeamNum(active_hero)
+        local ally = Entity.GetTeamNum(hero)
         if ally == 2 then
             Render.FilledTriangle({ top_left, bottom_left, bottom_right }, Color(55, 210, 115, 48))
             Render.FilledTriangle({ top_left, top_right, bottom_right }, Color(235, 65, 65, 48))
@@ -4040,14 +4062,16 @@ local function draw_territory_map()
     if not match.map_camps or now >= (match.map_scan or 0) then
         match.map_camps, match.map_scan = camp_list(), now + 2
     end
+    local selected_count = 0
     match.map_hits = {}
     for _, camp in ipairs(match.map_camps) do
         local p = world_point(camp.point.x, camp.point.y)
-        local color = allied_point(active_hero, camp.point) and Color(95, 230, 130, 240) or Color(235, 75, 75, 210)
-        if ui.role:Get() == 4 and allied_point(active_hero,camp.point) then
-            local selected,key=ASF.campSelected(active_hero,camp)
+        local color = allied_point(hero, camp.point) and Color(95, 230, 130, 240) or Color(235, 75, 75, 210)
+        if ui.role:Get() == 4 and allied_point(hero,camp.point) then
+            local selected,key=ASF.campSelected(hero,camp)
+            if selected then selected_count = selected_count + 1 end
             match.map_hits[#match.map_hits+1]={key=key,x=p.x,y=p.y}
-            Render.FilledCircle(p,5,selected and color or Color(144,148,160,245))
+            Render.FilledCircle(p,editing and 7 or 5,selected and color or Color(144,148,160,245))
         else
             Render.FilledCircle(p, 3.2, color)
         end
@@ -4057,16 +4081,16 @@ local function draw_territory_map()
     for _, camp in ipairs(route) do
         Render.Circle(world_point(camp.point.x, camp.point.y), 5, Color(255, 220, 80, 210), 1.5)
     end
-    local hero_pos = active_hero and Entity.IsAlive(active_hero) and Entity.GetAbsOrigin(active_hero)
+    local hero_pos = hero and Entity.IsAlive(hero) and Entity.GetAbsOrigin(hero)
     if hero_pos then Render.FilledCircle(world_point(hero_pos.x, hero_pos.y), 4, Color(100, 180, 255, 255)) end
     map_font = map_font or Render.LoadFont("Arial", 0, 600)
     if map_font then
-        local own_left = Entity.GetTeamNum(active_hero) == 2
+        local own_left = Entity.GetTeamNum(hero) == 2
         local own_text = own_left and "СВОЯ" or "СВОЯ"
         local enemy_text = "ЧУЖАЯ"
         local own_x, own_y = own_left and (x + 5) or (x + size - 48), own_left and (y + size - 15) or (y + 5)
         local enemy_x, enemy_y = own_left and (x + size - 48) or (x + 5), own_left and (y + 5) or (y + size - 15)
-        Render.Text(map_font, 12, "Auto Farm", Vec2(x + 4, y - 20), Color(235, 240, 245, 255))
+        Render.Text(map_font, 12, editing and ("ЛКМ • Выбрано " .. selected_count .. (pin_camps and " • Esc" or "")) or "Auto Farm", Vec2(x + 4, y - 20), Color(235, 240, 245, 255))
         Render.Text(map_font, 10, own_text, Vec2(own_x, own_y), Color(90, 240, 130, 255))
         Render.Text(map_font, 10, enemy_text, Vec2(enemy_x, enemy_y), Color(255, 115, 115, 255))
     end
@@ -4197,6 +4221,30 @@ local function draw_update_banner()
     end
 end
 
+function ASF.pickCamp()
+    if match.map_press or not match.map_hits or not ASF.editingCamps() then return false end
+    local x,y=Input.GetCursorPos()
+    if x and not y and type(x) ~= "number" then x,y=x.x,x.y end
+    if not x or not y then return false end
+    if updater.banner_ver and updater.banner_until ~= 0 then
+        for _,b in ipairs(updater.buttons or {}) do
+            if x>=b.x and x<=b.x+b.w and y>=b.y and y<=b.y+40 then return false end
+        end
+    end
+    local best,d=nil,144
+    for _,p in ipairs(match.map_hits or {}) do
+        local delta=(x-p.x)^2+(y-p.y)^2
+        if delta<d then best,d=p,delta end
+    end
+    if best then
+        match.selected[best.key]=not match.selected[best.key]
+        upd_save(best.key,match.selected[best.key] and "1" or "0")
+        route_settings,match.map_press=nil,true
+        return true
+    end
+    return false
+end
+
 function ASF.OnKeyEvent(data)
     if not data or not Enum.EKeyEvent or not Input or not Input.GetCursorPos then return true end
     local down = data.event == Enum.EKeyEvent.EKeyEvent_KEY_DOWN
@@ -4204,21 +4252,11 @@ function ASF.OnKeyEvent(data)
         match.map_press=nil
         return false
     end
-    if down and data.key==Enum.ButtonCode.KEY_MOUSE1 and ui.enable:Get() and ui.role:Get()==4 and ui.territory_map:Get()
-        and Menu.Opened and Menu.Opened() and (not updater.banner_ver or updater.banner_until==0) then
-        local x,y=Input.GetCursorPos()
-        local best,d=nil,64
-        for _,p in ipairs(match.map_hits or {}) do
-            local delta=(x-p.x)^2+(y-p.y)^2
-            if delta<d then best,d=p,delta end
-        end
-        if best then
-            match.selected[best.key]=not match.selected[best.key]
-            upd_save(best.key,match.selected[best.key] and "1" or "0")
-            route_settings,match.map_press=nil,true
-            return false
-        end
+    if down and data.key==Enum.ButtonCode.KEY_ESCAPE and pin_camps then
+        pin_camps=false
+        return false
     end
+    if down and data.key==Enum.ButtonCode.KEY_MOUSE1 and (match.map_press or ASF.pickCamp()) then return false end
     if not updater.banner_ver or updater.banner_until == 0 then return true end
     if down and data.key == Enum.ButtonCode.KEY_ESCAPE then updater.dismiss(); return false end
     if data.key ~= Enum.ButtonCode.KEY_MOUSE1 then return true end
@@ -4271,11 +4309,26 @@ function ASF.OnDraw()
         match.camera_error = true
         log("Камера: " .. tostring(camera_error))
     end
-    local ok, err = pcall(function() draw_route(); draw_territory_map() end)
+    local ok, err = pcall(draw_route)
     if not ok then status("draw-error", "Отрисовка маршрута: " .. tostring(err)) end
 end
 
+function ASF.drawMap()
+    draw_territory_map()
+    if not match.map_hits or not ASF.editingCamps() then match.mouse_held, match.map_press=nil,nil; return end
+    if not (Input and Input.IsKeyDown and Input.GetCursorPos) then return end
+    local held = Input.IsKeyDown(Enum.ButtonCode.KEY_MOUSE1, true)
+    if not held then match.map_press=nil
+    elseif not match.mouse_held then ASF.pickCamp() end
+    match.mouse_held=held
+end
+
 function ASF.OnFrame()
+    local ok, err = pcall(ASF.drawMap)
+    if not ok and not match.map_error then
+        match.map_error = true
+        log("Карта лагерей: " .. tostring(err))
+    end
     local banner_ok, banner_err = pcall(draw_update_banner)
     if not banner_ok and not updater.banner_draw_error then
         updater.banner_draw_error = true
@@ -4284,6 +4337,7 @@ function ASF.OnFrame()
 end
 
 function ASF.OnGameEnd()
+    pin_camps=false
     reset()
     active_hero, last_game_time = nil, nil
 end
