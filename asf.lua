@@ -1,7 +1,7 @@
 -- asf.lua
 -- Auto Smart Farm — вкладка в стиле Jungle Bot
 
-local VERSION = "1.9.1.6"
+local VERSION = "1.9.1.7"
 
 local translations = {
     en = {
@@ -705,6 +705,9 @@ local UPDATE_BANNER_SECONDS = math.huge
 
 -- Embedded fallback notes in case changelog.txt is missing in the repository.
 local LOCAL_CHANGELOG = {
+    ["1.9.1.7"] = {
+        "Invoker больше не спамит Quas, Wex, Exort и Invoke вместо атаки по крипам.",
+    },
     ["1.9.1.6"] = {
         "В Farm Pattern появилась кнопка «Выбрать кемпы на карте».",
         "Выбор работает даже при выключенном фарме и скрытой карте территории.",
@@ -1720,6 +1723,11 @@ local orb_names = {
 local ABILITY_PICK_CONFIG = "AutoSmartFarm"
 local ABILITY_PICK_PREFIX = "abilities_"
 local ability_picker = {
+    -- Repeated orb casts consume the farm tick before the attack order.
+    excluded = {
+        invoker_quas = true, invoker_wex = true, invoker_exort = true, invoker_invoke = true,
+        templar_assassin_meld = true, -- handled separately
+    },
     hero = nil, key = nil, sig = nil, items = {}, enabled = {},
     label_to_name = {}, memory = {}, updating = false, error_logged = false,
 }
@@ -1736,7 +1744,7 @@ local function ability_pick_ultimate(spell)
 end
 
 local function ability_pick_choosable(spell, name)
-    if name == "" or name == "templar_assassin_meld" then return false end
+    if name == "" or ability_picker.excluded[name] then return false end
     if Ability.IsHidden then
         local ok, hidden = pcall(Ability.IsHidden, spell)
         if ok and hidden then return false end
@@ -1892,7 +1900,7 @@ local function ability_pick_sync()
 end
 
 local function ability_enabled(name)
-    if name == "templar_assassin_meld" then return false end
+    if ability_picker.excluded[name] then return false end
     local st = ability_picker
     if not st.key then return true end
     return st.enabled[name] == true
